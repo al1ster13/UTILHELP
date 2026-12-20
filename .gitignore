@@ -23,3 +23,5 @@ target-build/
 /docs/
 /.dockerignore
 *.md
+!README.md
+!README.en.md
