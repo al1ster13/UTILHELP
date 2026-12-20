@@ -1,0 +1,172 @@
+use super::{filename_from_url, get_cached, make_release, source_key, Discovery};
+use crate::error::{Result, UtilError};
+use crate::model::{CatalogItem, ResolvedRelease};
+use crate::util::normalize_sha256;
+use regex::Regex;
+use serde_json::Value;
+
+/// Scoop-манифест: версия, URL и SHA-256 из architecture.<arch>.
+pub async fn resolve(
+    discovery: &Discovery,
+    item: &CatalogItem,
+    bucket: &str,
+    manifest: &str,
+    arch: &str,
+    installer_pattern: Option<&str>,
+    index: usize,
+    force: bool,
+) -> Result<ResolvedRelease> {
+    let url = format!("https://raw.githubusercontent.com/ScoopInstaller/{bucket}/master/bucket/{manifest}.json");
+    let key = source_key(item, index, &format!("scoop:{bucket}:{manifest}"));
+    let text = get_cached(discovery, &key, &url, force).await?;
+    let value: Value = serde_json::from_str(&text.body)
+        .map_err(|e| UtilError::Data(format!("Scoop {bucket}/{manifest}: некорректный JSON: {e}")))?;
+    let version = value.get("version").and_then(Value::as_str).map(|s| s.to_string());
+    let installer_re = match installer_pattern {
+        Some(pattern) => Some(
+            Regex::new(pattern)
+                .map_err(|e| UtilError::Data(format!("некорректный installer regex у {}: {e}", item.id)))?,
+        ),
+        None => None,
+    };
+
+    let candidates = collect_candidates(&value, arch);
+    let mut chosen: Option<(String, Option<String>)> = None;
+    for (raw_url, hash) in &candidates {
+        let clean = strip_scoop_suffix(raw_url);
+        if crate::util::validate_http_url(&clean).is_err() {
+            continue;
+        }
+        if let Some(re) = &installer_re {
+            if !re.is_match(&clean) {
+                continue;
+            }
+        }
+        chosen = Some((clean, hash.clone()));
+        break;
+    }
+    let Some((clean_url, hash)) = chosen else {
+        return Err(UtilError::Data(format!(
+            "Scoop {bucket}/{manifest}: нет URL установщика для {arch}"
+        )));
+    };
+
+    let sha256 = hash.as_deref().and_then(normalize_scoop_hash);
+    let filename = filename_from_url(&clean_url);
+    make_release(
+        item,
+        "scoop",
+        version,
+        clean_url,
+        filename,
+        None,
+        sha256,
+        text.stale,
+        Some(format!("Scoop · {bucket}/{manifest}")),
+    )
+}
+
+fn strip_scoop_suffix(url: &str) -> String {
+    url.split('#').next().unwrap_or(url).trim().to_string()
+}
+
+fn normalize_scoop_hash(hash: &str) -> Option<String> {
+    let trimmed = hash.trim();
+    let without = trimmed
+        .strip_prefix("sha256:")
+        .or_else(|| trimmed.strip_prefix("SHA256:"))
+        .unwrap_or(trimmed);
+    normalize_sha256(without)
+}
+
+fn collect_candidates(value: &Value, preferred_arch: &str) -> Vec<(String, Option<String>)> {
+    let mut order: Vec<String> = vec![preferred_arch.to_string()];
+    for arch in ["64bit", "arm64", "32bit"] {
+        if !order.iter().any(|a| a == arch) {
+            order.push(arch.to_string());
+        }
+    }
+    let mut out = Vec::new();
+    // Сначала выбранная архитектура, затем остальные.
+    for arch in &order {
+        let Some(entry) = value.get("architecture").and_then(|a| a.get(arch)) else { continue };
+        if let Some(urls) = entry.get("url") {
+            let hashes = entry.get("hash");
+            match urls {
+                Value::String(s) => out.push((s.clone(), hashes.and_then(|h| h.as_str()).map(|s| s.to_string()))),
+                Value::Array(arr) => {
+                    for (i, u) in arr.iter().enumerate() {
+                        if let Some(s) = u.as_str() {
+                            let hash = match hashes {
+                                Some(Value::Array(hs)) => hs.get(i).and_then(|h| h.as_str()).map(|s| s.to_string()),
+                                Some(Value::String(h)) => Some(h.clone()),
+                                _ => None,
+                            };
+                            out.push((s.to_string(), hash));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    // Некоторые манифесты хранят URL верхнего уровня.
+    if let Some(url) = value.get("url").and_then(Value::as_str) {
+        out.push((url.to_string(), value.get("hash").and_then(Value::as_str).map(|s| s.to_string())));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MANIFEST: &str = r#"{
+        "version": "5.3.1",
+        "architecture": {
+            "64bit": {
+                "url": "https://downloads.sourceforge.net/project/qbittorrent/qbittorrent-win32/qbittorrent-5.3.1/qbittorrent_5.3.1_x64_setup.exe#/dl",
+                "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+        }
+    }"#;
+
+    #[test]
+    fn strips_scoop_suffix_and_hash_prefix() {
+        assert_eq!(
+            strip_scoop_suffix("https://example.com/a.exe#/dl.7z"),
+            "https://example.com/a.exe"
+        );
+        assert_eq!(
+            normalize_scoop_hash(&format!("sha256:{}", "A".repeat(64))),
+            Some("a".repeat(64))
+        );
+        assert_eq!(normalize_scoop_hash("sha1:abc"), None);
+    }
+
+    #[test]
+    fn collects_arch_candidates_with_hashes() {
+        let value: Value = serde_json::from_str(MANIFEST).unwrap();
+        let candidates = collect_candidates(&value, "64bit");
+        assert_eq!(candidates.len(), 1);
+        assert!(candidates[0].0.ends_with("qbittorrent_5.3.1_x64_setup.exe#/dl"));
+        assert!(candidates[0].1.as_deref().unwrap().starts_with("sha256:"));
+    }
+
+    #[test]
+    fn handles_url_arrays_and_aligned_hashes() {
+        let value: Value = serde_json::from_str(
+            r#"{"architecture":{"64bit":{"url":["https://a.example/app.zip","https://b.example/app-setup.exe"],"hash":["sha256:1111","sha256:2222"]}}}"#,
+        )
+        .unwrap();
+        let candidates = collect_candidates(&value, "64bit");
+        assert_eq!(candidates[1].0, "https://b.example/app-setup.exe");
+        assert_eq!(candidates[1].1.as_deref(), Some("sha256:2222"));
+        let re = Regex::new("setup\\.exe$").unwrap();
+        let picked = candidates
+            .iter()
+            .find(|(u, _)| re.is_match(&strip_scoop_suffix(u)))
+            .unwrap();
+        assert!(picked.0.ends_with("setup.exe"));
+    }
+}

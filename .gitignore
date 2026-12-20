@@ -1,0 +1,25 @@
+/target
+/node_modules
+/dist
+/src-tauri/gen
+/src-tauri/target
+*.log
+.DS_Store
+.vite
+*.uhpart
+/assets/icon.html
+/src-tauri/icons/_ico_sizes/
+.env
+data/
+admin/node_modules/
+admin/dist/
+*.db*
+target-build/
+
+# Локальные материалы, не публикуемые в GitHub: админка, сервер, деплой и документация.
+/admin/
+/crates/utilhelp-server/
+/deploy/
+/docs/
+/.dockerignore
+*.md

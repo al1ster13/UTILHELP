@@ -1,0 +1,29 @@
+[package]
+name = "utilhelp"
+version = "2.1.0"
+description = "UTILHELP — быстрый помощник Windows"
+authors = ["al1ster13"]
+edition = "2024"
+license = "MIT"
+
+[lib]
+name = "utilhelp_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "utilhelp"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+utilhelp-core = { path = "../crates/utilhelp-core" }
+tauri = { version = "2", features = ["image-png"] }
+tauri-plugin-single-instance = "2"
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+window-vibrancy = "0.8.1"
+rfd = "0.15"
+open = { workspace = true }

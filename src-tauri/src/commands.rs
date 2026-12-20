@@ -1,0 +1,361 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use tauri::{AppHandle, State, WebviewWindow};
+use utilhelp_core::discovery::ResolveOutcome;
+use utilhelp_core::driver_updates::{DriverScanReport, DriverUpdateJob};
+use utilhelp_core::events::{AppEvent, DownloadJobView};
+use utilhelp_core::model::*;
+use utilhelp_core::service::{AppService, Bootstrap, CatalogRefreshResult, DownloadStartResult};
+use utilhelp_core::settings::AppSettings;
+use utilhelp_core::CliCommand;
+
+type Svc<'a> = State<'a, Arc<AppService>>;
+
+fn to_err<E: std::fmt::Display>(err: E) -> String {
+    err.to_string()
+}
+
+pub(crate) fn apply_backdrop(window: &WebviewWindow, theme: &str, mica: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        if mica {
+            let dark = match theme {
+                "light" => Some(false),
+                "dark" => Some(true),
+                _ => None,
+            };
+            let _ = window_vibrancy::apply_mica(window, dark);
+        } else {
+            let _ = window_vibrancy::clear_mica(window);
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (window, theme, mica);
+    }
+}
+
+#[tauri::command]
+pub async fn get_bootstrap(service: Svc<'_>) -> Result<Bootstrap, String> {
+    let service = service.inner().clone();
+    // Сборка bootstrap читает диск (библиотека, кэши) — уводим с главного потока.
+    tauri::async_runtime::spawn_blocking(move || service.bootstrap())
+        .await
+        .map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn refresh_catalog(
+    service: Svc<'_>,
+    force: bool,
+    only_ids: Option<Vec<String>>,
+) -> Result<CatalogRefreshResult, String> {
+    let service = service.inner().clone();
+    service.refresh_catalog(force, only_ids).await.map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn resolve_item(service: Svc<'_>, id: String) -> Result<ResolveOutcome, String> {
+    let service = service.inner().clone();
+    service.resolve_item(&id).await.map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn scan_system(service: Svc<'_>) -> Result<ScanReport, String> {
+    let service = service.inner().clone();
+    service.scan_system().await.map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn scan_driver_updates(service: Svc<'_>) -> Result<DriverScanReport, String> {
+    let service = service.inner().clone();
+    service.scan_driver_updates().await.map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn start_driver_update(service: Svc<'_>, ids: Vec<String>) -> Result<DriverUpdateJob, String> {
+    let service = service.inner().clone();
+    service.start_driver_update(ids).await.map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn download_item(service: Svc<'_>, id: String) -> Result<DownloadStartResult, String> {
+    let service = service.inner().clone();
+    service.download_item(&id).await.map_err(to_err)
+}
+
+#[tauri::command]
+pub fn download_url(service: Svc<'_>, url: String) -> Result<DownloadJobView, String> {
+    service.download_url(&url, None).map_err(to_err)
+}
+
+#[tauri::command]
+pub fn pause_download(service: Svc<'_>, id: String) -> Option<DownloadJobView> {
+    service.pause_download(&id)
+}
+
+#[tauri::command]
+pub fn resume_download(service: Svc<'_>, id: String) -> Option<DownloadJobView> {
+    service.resume_download(&id)
+}
+
+#[tauri::command]
+pub fn cancel_download(service: Svc<'_>, id: String) -> Option<DownloadJobView> {
+    service.cancel_download(&id)
+}
+
+#[tauri::command]
+pub async fn library_list(service: Svc<'_>) -> Result<LibraryListing, String> {
+    let service = service.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.library_list())
+        .await
+        .map_err(to_err)
+}
+
+#[tauri::command]
+pub fn library_delete(service: Svc<'_>, filename: String) -> Result<LibraryListing, String> {
+    service.library_delete(&filename).map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn library_delete_all(service: Svc<'_>) -> Result<LibraryListing, String> {
+    let service = service.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.library_delete_all())
+        .await
+        .map_err(to_err)?
+        .map_err(to_err)
+}
+
+#[tauri::command]
+pub fn library_open(service: Svc<'_>, filename: String) -> Result<(), String> {
+    service.library_open(&filename).map_err(to_err)
+}
+
+#[tauri::command]
+pub fn library_reveal(service: Svc<'_>, filename: String) -> Result<bool, String> {
+    service.library_reveal(&filename).map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn library_extract(service: Svc<'_>, filename: String) -> Result<String, String> {
+    let service = service.inner().clone();
+    // Распаковка архива — тяжёлая операция: не блокируем главный поток окна.
+    tauri::async_runtime::spawn_blocking(move || service.library_extract(&filename))
+        .await
+        .map_err(to_err)?
+        .map(|p| p.to_string_lossy().to_string())
+        .map_err(to_err)
+}
+
+#[tauri::command]
+pub fn library_set_dir(service: Svc<'_>, dir: Option<String>) -> Result<LibraryListing, String> {
+    service.library_set_dir(dir).map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn save_settings(service: Svc<'_>, settings: AppSettings) -> Result<AppSettings, String> {
+    let service = service.inner().clone();
+    let requested_server_url = settings.server_url.trim().to_string();
+    // Чтение старых настроек и сохранение идут под одним мьютексом сервиса.
+    let (saved, changed_urls) = service
+        .save_settings_with_url_check(settings)
+        .map_err(to_err)?;
+    if !requested_server_url.is_empty() && saved.server_url.is_empty() {
+        service.bus.emit(AppEvent::Toast {
+            level: "error".to_string(),
+            title: "Сервер UTILHELP".to_string(),
+            message: format!(
+                "Некорректный или небезопасный адрес сервера «{requested_server_url}»: используется встроенный каталог. Для удалённого сервера нужен HTTPS."
+            ),
+        });
+    }
+    if changed_urls {
+        // Не блокируем сохранение настроек ожиданием сети: перезагрузка каталога
+        // и новостей идёт в фоне, ошибки показываются тостом из reload_for_url_change.
+        let svc = service.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = svc.reload_for_url_change().await;
+        });
+    }
+    Ok(saved)
+}
+
+#[tauri::command]
+pub fn toggle_favorite(service: Svc<'_>, id: String) -> Result<Vec<String>, String> {
+    service.toggle_favorite(&id).map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn pick_folder(start: Option<String>) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = rfd::FileDialog::new().set_title("Выберите папку");
+        if let Some(dir) = start {
+            let path = PathBuf::from(dir);
+            if path.is_dir() {
+                dialog = dialog.set_directory(path);
+            }
+        }
+        dialog.pick_folder().map(|p| p.to_string_lossy().to_string())
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+#[tauri::command]
+pub async fn pick_file(start: Option<String>, filter_name: Option<String>, extensions: Vec<String>) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = rfd::FileDialog::new().set_title("Выберите файл");
+        if let Some(dir) = start {
+            let path = PathBuf::from(dir);
+            let dir = if path.is_dir() { Some(path) } else { path.parent().map(|p| p.to_path_buf()) };
+            if let Some(dir) = dir {
+                if dir.is_dir() {
+                    dialog = dialog.set_directory(dir);
+                }
+            }
+        }
+        if !extensions.is_empty() {
+            let name = filter_name.unwrap_or_else(|| "Программа".to_string());
+            let refs: Vec<&str> = extensions.iter().map(|s| s.as_str()).collect();
+            dialog = dialog.add_filter(name, &refs);
+        }
+        dialog.pick_file().map(|p| p.to_string_lossy().to_string())
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+#[tauri::command]
+pub async fn detect_tools(service: Svc<'_>) -> Result<ToolsStatus, String> {
+    let service = service.inner().clone();
+    Ok(service.refresh_tools().await)
+}
+
+#[tauri::command]
+pub async fn open_folder_in_rustyfiles(service: Svc<'_>, path: Option<String>) -> Result<bool, String> {
+    let service = service.inner().clone();
+    service.open_folder_in_rustyfiles(path).await.map_err(to_err)
+}
+
+#[tauri::command]
+pub fn open_install_dir(service: Svc<'_>, id: String) -> Result<bool, String> {
+    service.open_install_dir(&id).map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn send_to_hyperdownload(service: Svc<'_>, id: String) -> Result<String, String> {
+    let service = service.inner().clone();
+    service.send_to_hyperdownload(&id).await.map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn follow_hyperdownload(service: Svc<'_>, gid: String) -> Result<(), String> {
+    let service = service.inner().clone();
+    service.follow_hyperdownload(&gid).await.map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn probe_server(service: Svc<'_>, url: String) -> Result<ServerProbe, String> {
+    let service = service.inner().clone();
+    Ok(service.probe_server(&url).await)
+}
+
+#[tauri::command]
+pub async fn fetch_news(service: Svc<'_>, force: bool) -> Result<NewsFeed, String> {
+    let service = service.inner().clone();
+    Ok(service.fetch_news(force).await)
+}
+
+#[tauri::command]
+pub async fn check_app_update(service: Svc<'_>) -> Result<AppUpdateInfo, String> {
+    let service = service.inner().clone();
+    Ok(service.check_app_update().await)
+}
+
+#[tauri::command]
+pub async fn download_app_update(service: Svc<'_>) -> Result<String, String> {
+    let service = service.inner().clone();
+    service.download_app_update().await.map(|p| p.to_string_lossy().to_string()).map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn install_app_update(service: Svc<'_>, app: AppHandle, path: String) -> Result<(), String> {
+    let service = service.inner().clone();
+    // Проверка SHA-256 читает установщик с диска — выполняем вне главного потока.
+    tauri::async_runtime::spawn_blocking(move || service.install_app_update(&path))
+        .await
+        .map_err(to_err)?
+        .map_err(to_err)?;
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn register_external_tool(service: Svc<'_>) -> Result<ToolsStatus, String> {
+    service.register_external_tool().map_err(to_err)
+}
+
+#[tauri::command]
+pub fn unregister_external_tool(service: Svc<'_>) -> Result<ToolsStatus, String> {
+    service.unregister_external_tool().map_err(to_err)
+}
+
+#[tauri::command]
+pub fn quick_command_json(service: Svc<'_>) -> String {
+    service.quick_command_json()
+}
+
+#[tauri::command]
+pub fn open_url(service: Svc<'_>, url: String) -> Result<(), String> {
+    service.open_url(&url).map_err(to_err)
+}
+
+#[tauri::command]
+pub fn open_path(service: Svc<'_>, path: String) -> Result<(), String> {
+    service.open_path(&path).map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn handle_cli_command(service: Svc<'_>, command: CliCommand) -> Result<LibraryListing, String> {
+    let service = service.inner().clone();
+    service.handle_cli(command).await.map_err(to_err)?;
+    let service_for_list = service.clone();
+    tauri::async_runtime::spawn_blocking(move || service_for_list.library_list())
+        .await
+        .map_err(to_err)
+}
+
+#[tauri::command]
+pub fn window_minimize(window: WebviewWindow) -> Result<(), String> {
+    window.minimize().map_err(to_err)
+}
+
+#[tauri::command]
+pub fn window_toggle_maximize(window: WebviewWindow) -> Result<bool, String> {
+    let maximized = window.is_maximized().map_err(to_err)?;
+    if maximized {
+        window.unmaximize().map_err(to_err)?;
+    } else {
+        window.maximize().map_err(to_err)?;
+    }
+    Ok(!maximized)
+}
+
+#[tauri::command]
+pub fn window_close(window: WebviewWindow) -> Result<(), String> {
+    window.close().map_err(to_err)
+}
+
+#[tauri::command]
+pub fn set_window_theme(window: WebviewWindow, theme: String, mica: bool) -> Result<(), String> {
+    apply_backdrop(&window, &theme, mica);
+    let target = match theme.as_str() {
+        "light" => Some(tauri::Theme::Light),
+        "dark" => Some(tauri::Theme::Dark),
+        _ => None,
+    };
+    let _ = window.set_theme(target);
+    Ok(())
+}

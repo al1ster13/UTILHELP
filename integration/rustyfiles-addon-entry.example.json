@@ -1,0 +1,20 @@
+{
+  "id": "utilhelp",
+  "name": "UTILHELP",
+  "version": "2.1.0",
+  "license": "MIT",
+  "by": "community",
+  "author": "al1ster13",
+  "source": "https://github.com/al1ster13/UTILHELP",
+  "files": {
+    "x64": {
+      "url": "https://github.com/al1ster13/UTILHELP/releases/download/utilhelp-2.0.0/utilhelp-2.0.0-x64.zip",
+      "sha256": "ЗАМЕНИТЕ_НА_SHA256_АРХИВА_РЕЛИЗА",
+      "size": 0
+    }
+  },
+  "icon": "https://raw.githubusercontent.com/al1ster13/UTILHELP/main/src-tauri/icons/128x128.png",
+  "summary": "Быстрый помощник Windows: программы, драйверы, загрузки и Auto-Discovery",
+  "description": "UTILHELP — нативный помощник Windows на Rust и Tauri. Каталог программ и драйверов, автоматический поиск актуальных релизов, менеджер загрузок в UHDOWNLOAD, библиотека и интеграция с rustyfiles, HyperDownload и rarchive.",
+  "usage": "Аддон ставится через Settings › Add-ons. Для работы с rustyfiles зарегистрируйте внешний инструмент в настройках UTILHELP › Интеграции или выполните utilhelp.exe --register-integration. В адресной строке rustyfiles доступна команда utilhelp ."
+}

@@ -1,0 +1,18 @@
+[
+  {
+    "label": "UTILHELP: открыть папку",
+    "program": "C:\\Program Files\\UTILHELP\\utilhelp.exe",
+    "arguments": "--folder \"{folder}\"",
+    "icon": "",
+    "tooltip": "Открыть папку в библиотеке UTILHELP",
+    "in_menu": true
+  },
+  {
+    "label": "UTILHELP: скачать ссылку",
+    "program": "C:\\Program Files\\UTILHELP\\utilhelp.exe",
+    "arguments": "--download \"{selection}\"",
+    "icon": "",
+    "tooltip": "Скачать выделенную ссылку в UHDOWNLOAD",
+    "in_menu": true
+  }
+]

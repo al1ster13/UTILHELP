@@ -1,0 +1,49 @@
+[workspace]
+members = ["crates/utilhelp-core", "src-tauri"]
+resolver = "3"
+
+[workspace.package]
+version = "2.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "process", "signal", "net"] }
+tokio-util = "0.7"
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json", "stream", "gzip", "brotli", "deflate"] }
+futures-util = "0.3"
+regex = "1"
+url = "2"
+sha2 = "0.10"
+hex = "0.4"
+chrono = { version = "0.4", features = ["serde"] }
+winreg = "0.56"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_Storage_FileSystem",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Com",
+    "Win32_System_Registry",
+] }
+dirs = "6"
+rarchive = "0.1.2"
+ammonia = "4"
+pulldown-cmark = "0.13"
+open = "5"
+parking_lot = "0.12"
+percent-encoding = "2"
+flate2 = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "abort"

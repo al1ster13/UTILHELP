@@ -1,0 +1,36 @@
+[package]
+name = "utilhelp-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+reqwest.workspace = true
+futures-util.workspace = true
+regex.workspace = true
+url.workspace = true
+sha2.workspace = true
+hex.workspace = true
+chrono.workspace = true
+dirs.workspace = true
+rarchive.workspace = true
+ammonia.workspace = true
+pulldown-cmark.workspace = true
+thiserror.workspace = true
+parking_lot.workspace = true
+percent-encoding.workspace = true
+open.workspace = true
+flate2.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winreg.workspace = true
+windows-sys.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
