@@ -1,0 +1,8 @@
+# Вспомогательные скрипты для иконок не входят в стек приложения.
+scripts/*.py linguist-detectable=false
+scripts/*.ps1 linguist-detectable=false
+
+# Данные каталога и lock-файлы не являются языками программирования.
+catalog/catalog.json linguist-detectable=false
+Cargo.lock linguist-detectable=false
+package-lock.json linguist-detectable=false
