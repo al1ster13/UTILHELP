@@ -4,7 +4,7 @@ Need help with UTILHELP? Here are the best places to look or ask.
 
 ## Documentation
 
-- [README (Russian)](README.md) and [README (English)](README.en.md) — features, installation, usage, and FAQ.
+- [README (Russian)](README.ru.md) and [README (English)](README.md) — features, installation, usage, and FAQ.
 - [Contributing guide](CONTRIBUTING.md) — development setup and pull request rules.
 
 ## Bugs and feature requests

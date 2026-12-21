@@ -1,6 +1,6 @@
 <p align="center">
-  <b>Русский</b> ·
-  <a href="README.en.md">English</a>
+  <a href="README.ru.md">Русский</a> ·
+  <b>English</b>
 </p>
 
 <div align="center">
@@ -9,115 +9,116 @@
 
 # UTILHELP
 
-**Быстрый и лёгкий способ устанавливать и обновлять программы и драйверы на Windows.**
+**A fast and lightweight way to install and update programs and drivers on Windows.**
 
-Программа, которая сама находит свежие версии, скачивает установщики и помогает обновить компьютер без поиска по сайтам производителей.
+It finds the latest versions for you, downloads installers, and helps keep your PC up to date — without digging through vendor websites.
 
-![Версия](https://img.shields.io/badge/version-2.1.0-e11d48?style=flat-square&labelColor=232326)
+![Version](https://img.shields.io/badge/version-2.1.0-e11d48?style=flat-square&labelColor=232326)
 ![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-2563eb?style=flat-square&labelColor=232326&logo=windows11&logoColor=white)
 ![Rust](https://img.shields.io/badge/Rust-2024-334155?style=flat-square&labelColor=232326&logo=rust&logoColor=white)
 ![Tauri](https://img.shields.io/badge/Tauri-v2-0ea5e9?style=flat-square&labelColor=232326&logo=tauri&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-0891b2?style=flat-square&labelColor=232326&logo=react&logoColor=white)
-![Лицензия](https://img.shields.io/badge/license-MIT-16a34a?style=flat-square&labelColor=232326)
+![License](https://img.shields.io/badge/license-MIT-16a34a?style=flat-square&labelColor=232326)
+[![SourceForge](https://img.shields.io/badge/SourceForge-utilhelp-FF6600?style=flat-square&labelColor=232326&logo=sourceforge&logoColor=white)](https://sourceforge.net/projects/utilhelp/)
 
-[![Скачать для Windows](https://img.shields.io/badge/Скачать_для_Windows-e11d48?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/al1ster13/UTILHELP/releases)
+[![Download for Windows](https://img.shields.io/badge/Download_for_Windows-e11d48?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/al1ster13/UTILHELP/releases)
 
-**Релиз скоро**
+**Release coming soon**
 
 </div>
 
-<img alt="Обзор UTILHELP: приветствие, статистика системы, доступные обновления и быстрые действия" src="assets/readme/ru/cover.png" width="100%">
+<img alt="UTILHELP overview: greeting, system stats, available updates and quick actions" src="assets/readme/en/cover.png" width="100%">
 
 <table align="center">
   <tr>
-    <td align="center" width="33%"><h3>В один клик</h3>Нашёл программу или драйвер — нажми кнопку. UTILHELP сам скачает и запустит установщик.</td>
-    <td align="center" width="33%"><h3>Без сайтов и поиска</h3>Актуальные версии и ссылки собираются из проверенных источников автоматически.</td>
-    <td align="center" width="33%"><h3>Понятно новичкам</h3>Русский и английский интерфейс, простые действия и подсказки. Без командной строки.</td>
+    <td align="center" width="33%"><h3>One click</h3>Found a program or driver? Press the button. UTILHELP downloads the installer and starts it for you.</td>
+    <td align="center" width="33%"><h3>No hunting for websites</h3>Latest versions and download links are collected from trusted sources automatically.</td>
+    <td align="center" width="33%"><h3>Beginner-friendly</h3>Russian and English UI, clear actions and hints. No command line needed.</td>
   </tr>
 </table>
 
-**UTILHELP** — это лёгкий нативный клиент для Windows, который помогает держать систему в порядке: находит установленные программы и драйверы, сам ищет для них свежие версии, скачивает установщики с проверкой SHA-256 и собирает их в удобную библиотеку. Написан на **Rust** и **Tauri v2**, интерфейс — на **React 19** и **TypeScript**.
+**UTILHELP** is a lightweight native Windows client that helps keep your system in order: it scans installed programs and drivers, finds their latest versions, downloads installers with SHA-256 verification, and keeps them in a handy library. Built with **Rust** and **Tauri v2**; the interface uses **React 19** and **TypeScript**.
 
-> **Проще говоря:** установите нужную программу или обновите драйвер в пару кликов. UTILHELP сам найдёт свежую версию, скачает установщик и предложит его запустить — без поиска по сайтам производителей и ручной сверки версий.
+> **In plain words:** install a program or update a driver in a couple of clicks. UTILHELP finds the latest version, downloads the installer, and offers to run it — no manual version checks or vendor website searches.
 
-## Для кого этот проект
+## Who is it for
 
-UTILHELP рассчитан на обычных пользователей Windows, которым нужен быстрый и простой способ поддерживать компьютер в порядке:
+UTILHELP is made for everyday Windows users who want a fast, simple way to keep their PC in good shape:
 
-- **Установить программы.** Не нужно искать «официальный сайт» в поиске и бояться скачать не тот файл: нужные программы собраны в одном каталоге.
-- **Обновить программы.** Приложение показывает, что уже установлено и для чего есть новая версия, и помогает обновить всё в несколько нажатий.
-- **Обновить драйверы.** Проверка драйверов и установка обновлений выполняются из одного окна, без похода по сайтам производителей железа.
-- **Быстро настроить новый компьютер.** Сканирование показывает установленные программы, драйверы, железо и то, чего не хватает.
-- **Не разбираться в технике.** Интерфейс на русском и английском, понятные кнопки и подсказки; для работы с приложением не нужны знания командной строки.
+- **Install programs.** No need to search for an "official website" and worry about downloading the wrong file: the catalog collects the apps you need in one place.
+- **Update programs.** The app shows what is already installed, what has a newer version, and helps update everything in a few clicks.
+- **Update drivers.** Check drivers and install updates from one window, without visiting hardware vendors' websites.
+- **Set up a new PC quickly.** Scanning shows installed programs, drivers, hardware, and what is missing.
+- **No technical background required.** Russian and English interface, clear buttons and hints; no command-line knowledge needed.
 
-## С чего начать
+## Getting started
 
-1. Запустите UTILHELP.
-2. Нажмите **«Сканировать систему»** на главном экране. Приложение проверит установленные программы, драйверы и железо.
-3. Посмотрите блоки **«Доступны обновления»** и **«Рекомендуется для вашего ПК»** — там видно, что можно обновить или установить.
-4. Если Windows покажет окно подтверждения администратора (UAC), нажмите **«Да»**. Это стандартное окно Windows перед установкой программ и драйверов.
+1. Launch UTILHELP.
+2. Click **"Scan system"** on the home screen. The app checks installed programs, drivers, and hardware.
+3. Check the **"Available updates"** and **"Recommended for your PC"** sections — they show what can be updated or installed.
+4. If Windows shows an administrator confirmation window (UAC), click **"Yes"**. This is the standard Windows prompt before installing programs and drivers.
 
-### Установить или обновить программу
+### Install or update a program
 
-1. Откройте раздел **«Программы»**.
-2. Найдите нужную программу через поиск или выберите категорию.
-3. Нажмите **«Установить»** или **«Обновить»**.
-4. UTILHELP сам найдёт актуальную версию, скачает установщик и запустит его. Установщик может попросить подтверждение UAC — согласитесь.
-5. Скачанный файл останется в разделе **«Библиотека»** и в папке `UHDOWNLOAD`, поэтому установку можно повторить позже.
+1. Open the **"Programs"** section.
+2. Find the program using search or pick a category.
+3. Click **"Install"** or **"Update"**.
+4. UTILHELP finds the latest version, downloads the installer, and launches it. The installer may ask for UAC confirmation — accept it.
+5. The downloaded file stays in the **"Library"** section and in the `UHDOWNLOAD` folder, so you can run the installation again later.
 
-<img alt="Раздел «Программы»: поиск, категории, статусы установки и кнопки скачивания" src="assets/readme/ru/programs.png" width="100%">
+<img alt="Programs section: search, categories, install statuses and download buttons" src="assets/readme/en/programs.png" width="100%">
 
-<sub>Раздел «Программы»: поиск, категории, статус установки и кнопки действий.</sub>
+<sub>Programs section: search, categories, install status and action buttons.</sub>
 
-### Проверить и обновить драйверы
+### Check and update drivers
 
-1. Откройте раздел **«Драйверы»** и подвкладку **«Обновление драйверов»**.
-2. Нажмите **«Проверить драйверы»**. UTILHELP проверит установленные драйверы и сравнит их с доступными обновлениями.
-3. Отметьте галочками нужные пункты или нажмите **«Выбрать все»**.
-4. Нажмите **«Установить выбранные»**. Для каждого пункта будет показан прогресс установки.
-5. Если для драйвера нужно скачать файл с сайта AMD (Adrenalin или Ryzen Master), приложение откроет официальную страницу AMD — скачайте и установите файл оттуда.
+1. Open the **"Drivers"** section and the **"Driver updates"** tab.
+2. Click **"Check drivers"**. UTILHELP checks installed drivers and compares them with available updates.
+3. Tick the items you need or click **"Select all"**.
+4. Click **"Install selected"**. Progress is shown for each item.
+5. If a driver has to be downloaded from AMD's website (Adrenalin or Ryzen Master), the app opens the official AMD page — download and install the file from there.
 
-<img alt="Раздел «Драйверы»: каталог драйверов и компонентов с фильтрами и кнопками скачивания" src="assets/readme/ru/drivers.png" width="100%">
+<img alt="Drivers section: driver and component catalog with filters and download buttons" src="assets/readme/en/drivers.png" width="100%">
 
-<sub>Раздел «Драйверы»: каталог драйверов и компонентов, подбор под ваше железо и обновление драйверов.</sub>
+<sub>Drivers section: driver and component catalog, hardware-based matching, and driver updates.</sub>
 
-### Полезно знать
+### Good to know
 
-- **Куда попадают файлы?** В папку `UHDOWNLOAD` (обычно `C:\Users\<имя>\Downloads\UHDOWNLOAD`) и в раздел «Библиотека» внутри приложения.
-- **Нужно ли самому открывать установщик?** Нет: UTILHELP скачает его и запустит. Если установка прервалась, её можно повторить из «Библиотеки».
-- **Почему иногда появляется окно UAC?** Без прав администратора Windows не разрешает устанавливать программы и драйверы. Это нормально.
-- **Нужен ли интернет?** Для поиска обновлений и загрузки — да. Без сети приложение покажет встроенный каталог и сохранённые данные.
+- **Where do files go?** To the `UHDOWNLOAD` folder (usually `C:\Users\<name>\Downloads\UHDOWNLOAD`) and to the "Library" section inside the app.
+- **Do I need to open the installer myself?** No: UTILHELP downloads and launches it. If the installation was interrupted, you can retry from "Library".
+- **Why does UAC show up sometimes?** Windows does not allow installing programs and drivers without administrator rights. This is normal.
+- **Do I need an internet connection?** Yes, for finding updates and downloading files. Offline, the app shows its built-in catalog and cached data.
 
-## Что умеет
+## What it can do
 
-| Возможность | Что делает |
+| Feature | What it does |
 |---|---|
-| **Обзор системы** | Показывает железо, установленные программы, доступные обновления и персональные рекомендации для вашего ПК. |
-| **Программы** | Каталог программ по категориям: карточки и список, поиск, фильтры, избранное. |
-| **Драйверы** | Каталог драйверов и компонентов плюс **Центр обновления драйверов**: поиск отсутствующих и устаревших драйверов, установка пакетом с прогрессом. |
-| **Auto-Discovery** | Автоматически находит актуальные версии и прямые ссылки на установщики. Добавлять ссылки вручную не нужно. |
-| **Загрузки** | Очередь, пауза, докачка, проверка контрольной суммы, защита от path traversal и коллизий имён. |
-| **Библиотека** | Все скачанные файлы в `UHDOWNLOAD`: запуск установщиков, распаковка архивов, показ в rustyfiles, удаление. |
-| **Интерфейс** | Frameless-окно с эффектом Mica, 12 цветовых тем, переключение RU/EN без перезапуска и приветствие по имени пользователя Windows. |
-| **Интеграции** | rustyfiles, HyperDownload (aria2 JSON-RPC), rarchive и регистрация приложения как внешнего инструмента. |
-| **Трей и автозапуск** | Работа в системном трее, контекстное меню (открыть, проверить обновления, автозапуск, выход) и запуск вместе с Windows. |
-| **Фон и уведомления** | Проверка обновлений в фоне каждые 2 часа, нативные уведомления Windows с переходом в карточку и самообновлением. |
+| **System overview** | Shows hardware, installed programs, available updates, and personalized recommendations for your PC. |
+| **Programs** | A catalog of programs organized by category: cards and list views, search, filters, favorites. |
+| **Drivers** | A catalog of drivers and components plus the **Driver Update Center**: finds missing and outdated drivers and installs them in batches with progress. |
+| **Auto-Discovery** | Finds the latest versions and direct installer links automatically. No manual link editing. |
+| **Downloads** | Queue, pause, resume, checksum verification, path traversal and file name collision protection. |
+| **Library** | All downloaded files in `UHDOWNLOAD`: run installers, extract archives, reveal in rustyfiles, delete. |
+| **Interface** | Frameless Mica window, 12 color themes, live RU/EN switching, and a greeting based on the Windows user name. |
+| **Integrations** | rustyfiles, HyperDownload (aria2 JSON-RPC), rarchive, and registration as an external tool. |
+| **Tray and autostart** | Runs in the system tray, with a context menu (open, check now, autostart, quit) and an option to start with Windows. |
+| **Background and notifications** | Background update checks every 2 hours, native Windows toasts that open the matching item and trigger self-update. |
 
-<img alt="Баннер UTILHELP: программы, драйверы и обновления — просто" src="assets/readme/ru/banner.png" width="100%">
+<img alt="UTILHELP banner: programs, drivers and updates — made simple" src="assets/readme/en/banner.png" width="100%">
 
-## Как это работает внутри
+## How it works inside
 
 ```mermaid
 flowchart LR
     UI["React 19 + Tauri v2"] --> CORE["utilhelp-core"]
 
-    subgraph CORE_BOX [Ядро приложения]
+    subgraph CORE_BOX [Application core]
         direction TB
-        SCAN["Сканер системы: реестр и WinAPI"]
-        DISC["Auto-Discovery: версии и ссылки"]
-        DL["Менеджер загрузок: очередь, докачка, SHA-256"]
-        LIB["Библиотека: UHDOWNLOAD"]
-        INT["Интеграции"]
+        SCAN["System scanner: registry and WinAPI"]
+        DISC["Auto-Discovery: versions and links"]
+        DL["Download manager: queue, resume, SHA-256"]
+        LIB["Library: UHDOWNLOAD"]
+        INT["Integrations"]
     end
 
     CORE --> SCAN & DISC & DL & LIB & INT
@@ -125,68 +126,68 @@ flowchart LR
     INT --> EXT["rustyfiles · HyperDownload · rarchive"]
 ```
 
-1. **Сканирование.** UTILHELP читает реестр Windows и использует WinAPI: установленные программы, драйверы, процессор, видеокарта, память, ОС и диски. Автоскан запускается при старте и периодически во время работы.
-2. **Подбор обновлений.** Для каждой карточки Auto-Discovery находит актуальную версию и ссылку: GitHub Releases, WinGet-манифесты, Scoop-манифесты, JSON API, HTML-страницы вендоров, HTTP-latest или статические fallback-ссылки.
-3. **Загрузка.** Установщик скачивается в `UHDOWNLOAD` с поддержкой паузы и докачки через `Range`. При наличии SHA-256 несовпадение отменяет установку.
-4. **Установка и библиотека.** Скачанные файлы доступны в библиотеке: запуск установщиков (UAC через ShellExecute, MSI через `msiexec`), распаковка ZIP/7z/RAR через встроенный `rarchive`, показ в rustyfiles и удаление.
-5. **Новости и обновления.** Приложение следит за новостями и новыми версиями каталога, а собственные обновления проверяет через GitHub Releases и устанавливает с перезапуском.
+1. **Scanning.** UTILHELP reads the Windows registry and uses WinAPI to collect installed programs, drivers, CPU, GPU, RAM, OS, and disks. Auto-scan runs at startup and periodically while the app is running.
+2. **Finding updates.** For each catalog entry, Auto-Discovery resolves the latest version and download link from GitHub Releases, WinGet manifests, Scoop manifests, JSON APIs, vendor HTML pages, HTTP-latest, or static fallbacks.
+3. **Downloading.** Installers are saved to `UHDOWNLOAD` with pause and resume support via `Range`. When SHA-256 is present, a mismatch cancels installation.
+4. **Installation and library.** Downloaded files are available in the library: launch installers (UAC via ShellExecute, MSI via `msiexec`), extract ZIP/7z/RAR archives with the built-in `rarchive`, reveal in rustyfiles, and delete.
+5. **News and updates.** The app follows news and catalog updates, checks its own updates via GitHub Releases, and installs them with a restart.
 
-## Возможности подробнее
+## Features in detail
 
-### Каталог и Auto-Discovery
+### Catalog and Auto-Discovery
 
-- Встроенный каталог программ, драйверов и системных компонентов, разбитый по категориям.
-- Источники обновлений: GitHub Releases, WinGet, Scoop, JSON API, HTML вендоров, HTTP-latest и статические ссылки.
-- Каталог и новости периодически обновляются с сервера UTILHELP; при недоступности сети используются кэш и встроенные данные. Адрес источника можно изменить или очистить в настройках.
-- Локальный каталог можно расширить файлом `catalog.local.json`: запись с тем же `id` заменяет встроенную, `hidden: true` скрывает её.
+- A built-in catalog of programs, drivers, and system components organized by category.
+- Update sources: GitHub Releases, WinGet, Scoop, JSON API, vendor HTML pages, HTTP-latest, and static links.
+- The catalog and news periodically refresh from the UTILHELP server; when offline, cached and built-in data are used. The source address can be changed or cleared in Settings.
+- You can extend the local catalog with `catalog.local.json`: an entry with the same `id` replaces the built-in one, and `hidden: true` hides it.
 
-### Центр обновления драйверов
+### Driver Update Center
 
-Вкладка **«Драйверы» → «Обновление драйверов»**:
+The **"Drivers" → "Driver updates"** tab:
 
-- сканирует установленные драйверы и классифицирует их как отсутствующие или устаревшие;
-- использует Windows Update Agent и обновления каталога UTILHELP;
-- поддерживает чекбоксы и массовые действия «Выбрать все / Снять выделение»;
-- устанавливает выбранные обновления пакетом с прогрессом по каждому пункту;
-- установка драйверов Windows Update идёт через встроенный PowerShell-helper с запросом UAC;
-- для AMD Adrenalin и Ryzen Master открывает официальную страницу загрузки AMD.
+- scans installed drivers and classifies them as missing or outdated;
+- uses Windows Update Agent and UTILHELP catalog updates;
+- supports checkboxes and bulk "Select all / Clear selection" actions;
+- installs selected updates in a batch with per-item progress;
+- Windows Update driver installation runs through a built-in PowerShell helper with a UAC prompt;
+- for AMD Adrenalin and Ryzen Master, opens the official AMD download page.
 
-### Загрузки и библиотека
+### Downloads and library
 
-- Очередь загрузок с паузой и докачкой (`.uhpart`), проверкой SHA-256 из манифеста и Mark of the Web.
-- Очистка имён файлов и защита от path traversal; запись идёт только в каталог загрузок.
-- Библиотека хранит реальные файлы `UHDOWNLOAD` и `downloads.json`.
-- Поддержка запуска установщиков, распаковки архивов ZIP/7z/RAR, интеграции с rustyfiles и удаления файлов.
+- Download queue with pause and resume (`.uhpart`), SHA-256 verification from the manifest, and Mark of the Web.
+- File name sanitization and path traversal protection; writes go only to the downloads folder.
+- The library keeps real files in `UHDOWNLOAD` and `downloads.json`.
+- Supports launching installers, extracting ZIP/7z/RAR archives, rustyfiles integration, and deleting files.
 
-### Интеграции
+### Integrations
 
-- **rustyfiles** — открытие папок и файлов, параметры `<folder>`, `--select`, `--downloads`, `--hd-follow=<gid>`.
-- **HyperDownload** — передача ссылок через aria2 JSON-RPC.
-- **rarchive** — распаковка архивов.
-- **Внешний инструмент** — регистрация в `App Paths` (`HKCU`) и Quick Command.
+- **rustyfiles** — open folders and files, supports `<folder>`, `--select`, `--downloads`, `--hd-follow=<gid>`.
+- **HyperDownload** — passes links via aria2 JSON-RPC.
+- **rarchive** — extracts archives.
+- **External tool** — registers in `App Paths` (`HKCU`) and Quick Command.
 
-### Интерфейс
+### Interface
 
-- Frameless-окно с эффектом Mica и собственной строкой заголовка.
-- **12 тем**: Графит, Полночь, Изумруд, Фиалка, Кармин, Янтарь, Океан, Норд, Дневной свет, Бумага, Мята, Лаванда (8 тёмных и 4 светлые).
-- Переключение языка RU/EN без перезапуска, настройки применяются сразу.
-- Приветствие на главном экране использует имя пользователя Windows (`USERNAME`), а не имя компьютера.
+- Frameless window with the Mica effect and a custom title bar.
+- **12 themes**: Graphite, Midnight, Emerald, Violet, Crimson, Amber, Ocean, Nord, Daylight, Paper, Mint, Lavender (8 dark and 4 light).
+- Live RU/EN switching without restart; settings apply immediately.
+- The home screen greeting uses the Windows user name (`USERNAME`), not the computer name.
 
-<img alt="Настройки интерфейса: каталог из 12 цветовых тем, включая тёмные и светлые палитры" src="assets/readme/ru/themes.png" width="100%">
+<img alt="Interface settings: a catalog of 12 color themes, including dark and light palettes" src="assets/readme/en/themes.png" width="100%">
 
-<sub>Каталог тем: 12 палитр, выбор применяется сразу и сохраняется в настройках.</sub>
+<sub>Theme catalog: 12 palettes, applied immediately and saved in settings.</sub>
 
-## Установка и запуск
+## Install and run
 
-Готовые сборки публикуются в разделе [Releases](https://github.com/al1ster13/UTILHELP/releases). Если релиза ещё нет, соберите приложение из исходников — установщик собирается в NSIS-файл `UTILHELP_2.1.0_x64-setup.exe`.
+Prebuilt packages are published in [Releases](https://github.com/al1ster13/UTILHELP/releases). If there is no release yet, build the app from source — the installer is produced as `UTILHELP_2.1.0_x64-setup.exe`.
 
-**Требования:**
+**Requirements:**
 
 - Windows 10/11 x64;
-- WebView2 (в Windows 11 встроен);
-- для сборки из исходников: Rust 1.100+, Node.js 20+, MSVC Build Tools.
+- WebView2 (built into Windows 11);
+- to build from source: Rust 1.100+, Node.js 20+, MSVC Build Tools.
 
-### Сборка из исходников
+### Build from source
 
 ```powershell
 git clone https://github.com/al1ster13/UTILHELP.git
@@ -199,101 +200,101 @@ cargo test --workspace
 npx tauri build
 ```
 
-Артефакты сборки:
+Build artifacts:
 
-- `target/release/utilhelp.exe` — приложение;
-- `target/release/bundle/nsis/UTILHELP_2.1.0_x64-setup.exe` — установщик.
+- `target/release/utilhelp.exe` — the app;
+- `target/release/bundle/nsis/UTILHELP_2.1.0_x64-setup.exe` — the installer.
 
-Для разработки запустите два процесса:
+For development, run two processes:
 
 ```powershell
-npm run dev        # Vite на http://localhost:1420
+npm run dev        # Vite on http://localhost:1420
 cargo run -p utilhelp
 ```
 
 ## CLI
 
 ```text
-utilhelp                           открыть окно
-utilhelp <папка>                   открыть папку в библиотеке
-utilhelp --folder <папка>          открыть папку в библиотеке
-utilhelp --download <url>          скачать файл в UHDOWNLOAD
-utilhelp --open <путь>             открыть папку или файл в rustyfiles без окна
-utilhelp --register-integration    зарегистрировать инструмент в HKCU
-utilhelp --unregister-integration  удалить регистрацию
-utilhelp --minimized               запустить скрыто в трее
+utilhelp                           open the window
+utilhelp <folder>                  open a folder in the library
+utilhelp --folder <folder>         open a folder in the library
+utilhelp --download <url>          download a file to UHDOWNLOAD
+utilhelp --open <path>             open a folder or file in rustyfiles without a window
+utilhelp --register-integration    register the tool in HKCU
+utilhelp --unregister-integration  remove the registration
+utilhelp --minimized               start hidden in the system tray
 utilhelp --version | --help
 ```
 
-Второй экземпляр передаёт аргументы первому через single-instance и показывает окно.
+A second instance passes its arguments to the first one through single-instance and shows the window.
 
-## Горячие клавиши
+## Hotkeys
 
-| Клавиши | Действие |
+| Keys | Action |
 |---|---|
-| `Ctrl+F` | Поиск на текущей странице; если поля поиска нет — открыть «Программы» и поставить фокус в поиск |
-| `Ctrl+S` | Сканировать систему |
-| `F5` | Обновить каталог и найти актуальные версии |
-| `Ctrl+D` | Открыть или закрыть панель загрузок |
-| `Ctrl+1…6` | Перейти к разделу: «Обзор», «Программы», «Драйверы», «Библиотека», «Новости», «Настройки» |
-| `Esc` | Закрыть подтверждение, окно обновления, карточку или панель загрузок |
+| `Ctrl+F` | Search the current page; if there is no search field — open "Programs" and focus the search |
+| `Ctrl+S` | Scan the system |
+| `F5` | Refresh the catalog and find the latest versions |
+| `Ctrl+D` | Open or close the downloads panel |
+| `Ctrl+1…6` | Jump to a section: "Overview", "Programs", "Drivers", "Library", "News", "Settings" |
+| `Esc` | Close a confirmation, update dialog, detail card, or the downloads panel |
 
-## Данные и пути
+## Data and paths
 
-| Что | Путь |
+| What | Path |
 |---|---|
-| Настройки, кэш, логи | `%APPDATA%\UTILHELP\data` |
-| Загрузки | `%USERPROFILE%\Downloads\UHDOWNLOAD` |
-| Локальный каталог | `%APPDATA%\UTILHELP\data\catalog.local.json` |
-| Снимок релизов | `...\data\resolved.json` |
-| Кэш скана | `...\data\scan_cache.json` |
-| Кэш проверки драйверов | `...\data\cache\driver_updates\scan.json` |
-| Уведомлённые версии | `...\data\notified_updates.json` |
+| Settings, cache, logs | `%APPDATA%\UTILHELP\data` |
+| Downloads | `%USERPROFILE%\Downloads\UHDOWNLOAD` |
+| Local catalog | `%APPDATA%\UTILHELP\data\catalog.local.json` |
+| Release snapshot | `...\data\resolved.json` |
+| Scan cache | `...\data\scan_cache.json` |
+| Driver check cache | `...\data\cache\driver_updates\scan.json` |
+| Notified versions | `...\data\notified_updates.json` |
 
-## Структура проекта
+## Project layout
 
 ```text
 UTILHELP/
-├─ Cargo.toml                     workspace: utilhelp-core и Tauri-оболочка
-├─ catalog/catalog.json           встроенный каталог программ и драйверов
+├─ Cargo.toml                     workspace: utilhelp-core and the Tauri shell
+├─ catalog/catalog.json           built-in program and driver catalog
 ├─ crates/utilhelp-core/src/
 │  ├─ discovery/                  GitHub, WinGet, Scoop, JSON API, HTML, HTTP-latest
-│  ├─ scan/                       реестр, драйверы, железо
-│  ├─ driver_updates/             сканирование и установка драйверов, WUA helper
-│  ├─ integrations/               rustyfiles, HyperDownload, rarchive, регистрация
-│  ├─ service.rs                  AppService — фасад ядра
-│  ├─ downloads.rs                менеджер загрузок
-│  ├─ library.rs                  библиотека и downloads.json
-│  ├─ news.rs, updates.rs         новости и обновления
+│  ├─ scan/                       registry, drivers, hardware
+│  ├─ driver_updates/             driver scanning and installation, WUA helper
+│  ├─ integrations/               rustyfiles, HyperDownload, rarchive, registration
+│  ├─ service.rs                  AppService — core facade
+│  ├─ downloads.rs                download manager
+│  ├─ library.rs                  library and downloads.json
+│  ├─ news.rs, updates.rs         news and updates
 │  └─ catalog.rs, settings.rs, paths.rs, model.rs, events.rs, util.rs, version.rs
-├─ src-tauri/src/                 Tauri-команды, CLI, Mica, события, автоскан
-├─ src/                           React UI и каталог тем (src/lib/themes.ts)
-├─ assets/                        иконка приложения и изображения для README
-├─ integration/                   Quick Command и шаблон записи аддона
-└─ scripts/                       генерация иконок
+├─ src-tauri/src/                 Tauri commands, CLI, Mica, events, auto-scan
+├─ src/                           React UI and theme catalog (src/lib/themes.ts)
+├─ assets/                        app icon and README images
+├─ integration/                   Quick Command and add-on entry template
+└─ scripts/                       icon generation
 ```
 
-## Технологии
+## Tech stack
 
-| Слой | Стек |
+| Layer | Stack |
 |---|---|
-| Ядро | Rust 2024, `tokio`, `reqwest`, `serde`, `regex`, `url` |
-| Оболочка | Tauri v2, `window-vibrancy` (Mica), `rfd`, `tauri-plugin-single-instance` |
-| Интерфейс | React 19, TypeScript, Vite 8, `lucide-react`, `simple-icons` |
+| Core | Rust 2024, `tokio`, `reqwest`, `serde`, `regex`, `url` |
+| Shell | Tauri v2, `window-vibrancy` (Mica), `rfd`, `tauri-plugin-single-instance` |
+| UI | React 19, TypeScript, Vite 8, `lucide-react`, `simple-icons` |
 | Windows | `winreg`, `windows-sys` |
-| Архивы | `rarchive` |
+| Archives | `rarchive` |
 
-## Тестирование
+## Testing
 
 ```powershell
-# Frontend: 76 тестов
+# Frontend: 76 tests
 npm test
 
-# Rust-ядро и Tauri-оболочка
+# Rust core and Tauri shell
 cargo test --workspace
 ```
 
-Живые проверки (требуют сети или установленных компонентов):
+Live checks (require network or installed components):
 
 ```powershell
 cargo test -p utilhelp-core discovery_live -- --ignored --nocapture
@@ -302,40 +303,40 @@ cargo test -p utilhelp-core hyperdownload_live -- --ignored --nocapture
 cargo test -p utilhelp-core update_live -- --ignored --nocapture
 ```
 
-## Безопасность
+## Security
 
-- Разрешены только `http` и `https`; источники каталога и обновлений работают по HTTPS.
-- SHA-256 из WinGet/Scoop/JSON API проверяется до запуска установщика; при несовпадении файл удаляется.
-- Имена файлов очищаются, запись идёт только в каталог загрузок; архивные пути с `..`, абсолютными путями и ссылками отклоняются.
-- HTML новостей и заметок релиза очищается с помощью `ammonia`.
-- Установка драйверов Windows Update выполняется через встроенный PowerShell-helper с подтверждением UAC.
+- Only `http` and `https` are allowed; catalog and update sources use HTTPS.
+- SHA-256 from WinGet/Scoop/JSON API is verified before launching an installer; a mismatch deletes the file.
+- File names are sanitized, and writes go only to the downloads folder; archive paths with `..`, absolute paths, or links are rejected.
+- News and release notes HTML is sanitized with `ammonia`.
+- Windows Update driver installation runs through a built-in PowerShell helper with UAC confirmation.
 
-## Частые вопросы
+## FAQ
 
-**Это безопасно?**  
-UTILHELP берёт ссылки на программы из проверенных источников: GitHub Releases, WinGet, Scoop, сайтов производителей и API. Ссылки не редактируются вручную. Если в манифесте указана SHA-256, приложение сверяет контрольную сумму и не запускает файл при несовпадении.
+**Is it safe?**  
+UTILHELP gets program links from trusted sources: GitHub Releases, WinGet, Scoop, vendor websites, and APIs. Links are not edited by hand. When a manifest provides SHA-256, the app verifies the checksum and does not run the file on a mismatch.
 
-**Куда скачиваются установщики?**  
-В папку `UHDOWNLOAD` в ваших «Загрузках». Все скачанные файлы также видны в разделе «Библиотека».
+**Where are installers downloaded?**  
+To the `UHDOWNLOAD` folder in your Downloads. All downloaded files are also visible in the "Library" section.
 
-**Нужно ли быть администратором?**  
-Для запуска и сканирования — нет. Windows запросит права администратора только при установке программ и драйверов, как и при обычном запуске установщика.
+**Do I need to be an administrator?**  
+No, not for launching and scanning. Windows asks for administrator rights only when installing programs and drivers, as with a normal installer.
 
-**Почему AMD Adrenalin и Ryzen Master открываются на сайте AMD?**  
-Официальные файлы AMD нельзя надёжно скачать автоматически: сайт требует ручного выбора и загрузки. Поэтому UTILHELP открывает официальную страницу AMD, где файл можно скачать самому.
+**Why do AMD Adrenalin and Ryzen Master open AMD's website?**  
+AMD's official files cannot be reliably downloaded automatically: the site requires manual selection and download. So UTILHELP opens the official AMD page where you can download the file yourself.
 
-**Приложение не запускается — что проверить?**  
-Убедитесь, что у вас Windows 10/11 x64 и установлен WebView2 (в Windows 11 он уже встроен). Если проблема осталась, скачайте последний релиз из раздела Releases или соберите приложение заново по инструкции ниже.
+**The app does not start — what should I check?**  
+Make sure you have Windows 10/11 x64 and WebView2 installed (it is built into Windows 11). If the problem remains, download the latest release from Releases or rebuild the app using the instructions below.
 
-## Участие
+## Contributing
 
-- [Как внести вклад](CONTRIBUTING.md) — сборка, тесты и правила pull request.
-- [Политика безопасности](SECURITY.md) — как приватно сообщить об уязвимости.
-- [Кодекс поведения](CODE_OF_CONDUCT.md) и [поддержка](SUPPORT.md).
+- [Contributing guide](CONTRIBUTING.md) — build, tests, and pull request rules.
+- [Security policy](SECURITY.md) — how to report a vulnerability privately.
+- [Code of conduct](CODE_OF_CONDUCT.md) and [support](SUPPORT.md).
 
-## Лицензия
+## License
 
-Проект распространяется под лицензией **MIT** (см. [LICENSE](LICENSE)).
+Released under the **MIT** license (see [LICENSE](LICENSE)).
 
-Сторонние иконки: [Simple Icons](https://simpleicons.org/) (CC0), [Lucide](https://lucide.dev/) (ISC).  
-Интеграция с [rustyfiles](https://github.com/gelenmedya/rustyfiles) и HyperDownload.
+Third-party icons: [Simple Icons](https://simpleicons.org/) (CC0), [Lucide](https://lucide.dev/) (ISC).  
+Integration with [rustyfiles](https://github.com/gelenmedya/rustyfiles) and HyperDownload.
