@@ -31,21 +31,7 @@ pub async fn resolve(
     };
 
     let candidates = collect_candidates(&value, arch);
-    let mut chosen: Option<(String, Option<String>)> = None;
-    for (raw_url, hash) in &candidates {
-        let clean = strip_scoop_suffix(raw_url);
-        if crate::util::validate_http_url(&clean).is_err() {
-            continue;
-        }
-        if let Some(re) = &installer_re {
-            if !re.is_match(&clean) {
-                continue;
-            }
-        }
-        chosen = Some((clean, hash.clone()));
-        break;
-    }
-    let Some((clean_url, hash)) = chosen else {
+    let Some((clean_url, hash)) = choose_candidate(&candidates, installer_re.as_ref()) else {
         return Err(UtilError::Data(format!(
             "Scoop {bucket}/{manifest}: нет URL установщика для {arch}"
         )));
@@ -64,6 +50,33 @@ pub async fn resolve(
         text.stale,
         Some(format!("Scoop · {bucket}/{manifest}")),
     )
+}
+
+/// Выбор URL из манифеста: сначала по installer-regex, при его отсутствии — первый валидный.
+/// Fallback нужен, когда Scoop меняет формат архива (например, .7z на .zip).
+fn choose_candidate(
+    candidates: &[(String, Option<String>)],
+    installer_re: Option<&Regex>,
+) -> Option<(String, Option<String>)> {
+    let valid = |raw_url: &str| {
+        let clean = strip_scoop_suffix(raw_url);
+        crate::util::validate_http_url(&clean).ok().map(|_| clean)
+    };
+    if let Some(re) = installer_re {
+        for (raw_url, hash) in candidates {
+            if let Some(clean) = valid(raw_url) {
+                if re.is_match(&clean) {
+                    return Some((clean, hash.clone()));
+                }
+            }
+        }
+    }
+    for (raw_url, hash) in candidates {
+        if let Some(clean) = valid(raw_url) {
+            return Some((clean, hash.clone()));
+        }
+    }
+    None
 }
 
 fn strip_scoop_suffix(url: &str) -> String {
@@ -151,6 +164,19 @@ mod tests {
         assert_eq!(candidates.len(), 1);
         assert!(candidates[0].0.ends_with("qbittorrent_5.3.1_x64_setup.exe#/dl"));
         assert!(candidates[0].1.as_deref().unwrap().starts_with("sha256:"));
+    }
+
+    #[test]
+    fn falls_back_when_manifest_archive_format_changes() {
+        let candidates = vec![(
+            "https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-x86_64-w64-mingw32-full.zip".to_string(),
+            Some("sha256:".to_string() + &"a".repeat(64)),
+        )];
+        let old_re = Regex::new(r"mpv\.(x86_64|i686)-.*\.7z$").unwrap();
+        let picked = choose_candidate(&candidates, Some(&old_re)).unwrap();
+        assert!(picked.0.ends_with(".zip"));
+        let new_re = Regex::new(r"mpv\.(x86_64|i686)-.*\.(7z|zip)$").unwrap();
+        assert_eq!(choose_candidate(&candidates, Some(&new_re)).unwrap().0, picked.0);
     }
 
     #[test]

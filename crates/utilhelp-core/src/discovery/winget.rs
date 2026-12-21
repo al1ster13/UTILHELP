@@ -72,12 +72,7 @@ async fn latest_version(
     let html_url = format!("https://github.com/microsoft/winget-pkgs/tree/master/{manifest_path}");
     let key_html = source_key(item, index, &format!("winget-versions-html:{package_id}"));
     if let Ok(html) = get_cached(discovery, &key_html, &html_url, force).await {
-        let re = Regex::new(r#""name":"([^"]+)","path":"[^"]+","contentType":"directory""#).unwrap();
-        let versions: Vec<String> = re
-            .captures_iter(&html.body)
-            .filter_map(|c| c.get(1).map(|m| m.as_str().to_string()))
-            .filter(|name| looks_like_version(name))
-            .collect();
+        let versions = parse_html_versions(&html.body, manifest_path);
         if let Some(best) = pick_highest(&versions) {
             return Ok((best, html.stale));
         }
@@ -104,16 +99,32 @@ async fn latest_version(
     Err(UtilError::NotFound(format!("WinGet {package_id}: не найдены версии")))
 }
 
+/// Версии из HTML-дерева GitHub только для текущего пути манифеста.
+/// На странице есть и блоки рекомендаций с чужими пакетами — их отбрасываем.
+fn parse_html_versions(html: &str, manifest_path: &str) -> Vec<String> {
+    let prefix = regex::escape(manifest_path);
+    let pattern = format!(r#""name":"([^"]+)","path":"{prefix}/[^"]+","contentType":"directory""#);
+    let Ok(re) = Regex::new(&pattern) else {
+        return Vec::new();
+    };
+    re.captures_iter(html)
+        .filter_map(|c| c.get(1).map(|m| m.as_str().to_string()))
+        .filter(|name| looks_like_version(name))
+        .collect()
+}
+
 fn looks_like_version(name: &str) -> bool {
     let mut parts = name.split('.');
     let first = parts.next().unwrap_or("");
     let second = parts.next().unwrap_or("");
-    !first.is_empty()
+    let dotted = !first.is_empty()
         && first.chars().all(|c| c.is_ascii_digit())
         && !second.is_empty()
         && second.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
         && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
-        && !name.eq_ignore_ascii_case("beta")
+        && !name.eq_ignore_ascii_case("beta");
+    // Некоторые пакеты WinGet версионируются датой: 2026-10-15.
+    dotted || chrono::NaiveDate::parse_from_str(name, "%Y-%m-%d").is_ok()
 }
 
 fn pick_highest(versions: &[String]) -> Option<String> {
@@ -300,21 +311,28 @@ Installers:
     #[test]
     fn filters_versions_and_picks_highest() {
         assert!(looks_like_version("159.0.8154.113"));
+        assert!(looks_like_version("2026-10-15"));
         assert!(!looks_like_version("Beta"));
         assert!(!looks_like_version("Dev"));
         assert!(!looks_like_version("1"));
+        assert!(!looks_like_version("2026-13-99"));
         assert_eq!(pick_highest(&["1.2.0".into(), "1.10.0".into(), "1.9.9".into()]).as_deref(), Some("1.10.0"));
+    }
+
+    #[test]
+    fn parses_html_version_listing_only_for_current_package() {
+        let html = r#"{"name":"4.7.3","path":"manifests/j/JAMSoftware/TreeSize/Free/4.7.3","contentType":"directory"},{"name":"4.8.1.610","path":"manifests/j/JAMSoftware/TreeSize/Free/4.8.1.610","contentType":"directory"},{"name":"9.5","path":"manifests/j/JAMSoftware/TreeSize/Professional/9.5","contentType":"directory"},{"name":"Beta","path":"manifests/j/JAMSoftware/TreeSize/Free/Beta","contentType":"directory"}"#;
+        let versions = parse_html_versions(html, "manifests/j/JAMSoftware/TreeSize/Free");
+        assert_eq!(versions, vec!["4.7.3", "4.8.1.610"]);
+        assert_eq!(pick_highest(&versions).as_deref(), Some("4.8.1.610"));
+        let dated = r#"{"name":"2026-10-15","path":"manifests/m/Microsoft/Sysinternals/Suite/2026-10-15","contentType":"directory"}"#;
+        assert_eq!(parse_html_versions(dated, "manifests/m/Microsoft/Sysinternals/Suite"), vec!["2026-10-15"]);
     }
 
     #[test]
     fn parses_html_version_listing() {
         let html = r#"{"name":"159.0.8154.108","path":"manifests/g/Google/Chrome/159.0.8154.108","contentType":"directory"},{"name":"159.0.8154.113","path":"manifests/g/Google/Chrome/159.0.8154.113","contentType":"directory"},{"name":"Beta","path":"manifests/g/Google/Chrome/Beta","contentType":"directory"}"#;
-        let re = Regex::new(r#""name":"([^"]+)","path":"[^"]+","contentType":"directory""#).unwrap();
-        let versions: Vec<String> = re
-            .captures_iter(html)
-            .filter_map(|c| c.get(1).map(|m| m.as_str().to_string()))
-            .filter(|name| looks_like_version(name))
-            .collect();
+        let versions = parse_html_versions(html, "manifests/g/Google/Chrome");
         assert_eq!(pick_highest(&versions).as_deref(), Some("159.0.8154.113"));
     }
 }

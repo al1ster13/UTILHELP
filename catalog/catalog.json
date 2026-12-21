@@ -4477,7 +4477,7 @@
           "bucket": "Extras",
           "manifest": "mpv",
           "arch": "64bit",
-          "installer": "mpv\\.(x86_64|i686)-.*\\.7z$"
+          "installer": "mpv\\.(x86_64|i686)-.*\\.(7z|zip)$"
         }
       ],
       "fallback": null,
