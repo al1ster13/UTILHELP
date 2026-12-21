@@ -6,7 +6,7 @@ Security fixes are provided for the latest released version of UTILHELP.
 
 | Version | Supported |
 |---|---|
-| Latest release (2.1.x) | Yes |
+| Latest release (2.x.x) | Yes |
 | Older versions | No |
 
 ## Reporting a vulnerability
