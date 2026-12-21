@@ -39,8 +39,9 @@ export const api = {
   libraryReveal: (filename: string) => invoke<boolean>('library_reveal', { filename }),
   libraryExtract: (filename: string) => invoke<string>('library_extract', { filename }),
   librarySetDir: (dir: string | null) => invoke<LibraryListing>('library_set_dir', { dir }),
-  saveSettings: (settings: AppSettings) => invoke<AppSettings>('save_settings', { settings }),
-  toggleFavorite: (id: string) => invoke<string[]>('toggle_favorite', { id }),
+    saveSettings: (settings: AppSettings) => invoke<AppSettings>('save_settings', { settings }),
+    setAutostart: (enabled: boolean) => invoke<AppSettings>('set_autostart', { enabled }),
+    toggleFavorite: (id: string) => invoke<string[]>('toggle_favorite', { id }),
   pickFolder: (start?: string | null) => invoke<string | null>('pick_folder', { start: start ?? null }),
   pickFile: (start?: string | null, filterName?: string, extensions: string[] = ['exe']) =>
     invoke<string | null>('pick_file', { start: start ?? null, filterName: filterName ?? null, extensions }),

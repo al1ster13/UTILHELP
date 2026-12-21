@@ -19,7 +19,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 utilhelp-core = { path = "../crates/utilhelp-core" }
-tauri = { version = "2", features = ["image-png"] }
+tauri = { version = "2", features = ["image-png", "tray-icon"] }
 tauri-plugin-single-instance = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -27,3 +27,6 @@ tokio = { workspace = true }
 window-vibrancy = "0.8.1"
 rfd = "0.15"
 open = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "0.8"

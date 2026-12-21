@@ -100,6 +100,8 @@ UTILHELP is made for everyday Windows users who want a fast, simple way to keep 
 | **Library** | All downloaded files in `UHDOWNLOAD`: run installers, extract archives, reveal in rustyfiles, delete. |
 | **Interface** | Frameless Mica window, 12 color themes, live RU/EN switching, and a greeting based on the Windows user name. |
 | **Integrations** | rustyfiles, HyperDownload (aria2 JSON-RPC), rarchive, and registration as an external tool. |
+| **Tray and autostart** | Runs in the system tray, with a context menu (open, check now, autostart, quit) and an option to start with Windows. |
+| **Background and notifications** | Background update checks every 2 hours, native Windows toasts that open the matching item and trigger self-update. |
 
 <img alt="UTILHELP banner: programs, drivers and updates — made simple" src="assets/readme/en/banner.png" width="100%">
 
@@ -219,6 +221,7 @@ utilhelp --download <url>          download a file to UHDOWNLOAD
 utilhelp --open <path>             open a folder or file in rustyfiles without a window
 utilhelp --register-integration    register the tool in HKCU
 utilhelp --unregister-integration  remove the registration
+utilhelp --minimized               start hidden in the system tray
 utilhelp --version | --help
 ```
 
@@ -237,14 +240,15 @@ A second instance passes its arguments to the first one through single-instance 
 
 ## Data and paths
 
-| What | Normal mode | Portable (`PORTABLE_MODE.txt` next to the exe) |
-|---|---|---|
-| Settings, cache, logs | `%APPDATA%\UTILHELP\data` | `<exe_dir>\data` |
-| Downloads | `%USERPROFILE%\Downloads\UHDOWNLOAD` | `<exe_dir>\UHDOWNLOAD` |
-| Local catalog | `%APPDATA%\UTILHELP\data\catalog.local.json` | `<exe_dir>\data\catalog.local.json` |
-| Release snapshot | `...\data\resolved.json` | `...\data\resolved.json` |
-| Scan cache | `...\data\scan_cache.json` | `...\data\scan_cache.json` |
-| Driver check cache | `...\data\cache\driver_updates\scan.json` | `<exe_dir>\data\cache\driver_updates\scan.json` |
+| What | Path |
+|---|---|
+| Settings, cache, logs | `%APPDATA%\UTILHELP\data` |
+| Downloads | `%USERPROFILE%\Downloads\UHDOWNLOAD` |
+| Local catalog | `%APPDATA%\UTILHELP\data\catalog.local.json` |
+| Release snapshot | `...\data\resolved.json` |
+| Scan cache | `...\data\scan_cache.json` |
+| Driver check cache | `...\data\cache\driver_updates\scan.json` |
+| Notified versions | `...\data\notified_updates.json` |
 
 ## Project layout
 
@@ -312,7 +316,7 @@ cargo test -p utilhelp-core update_live -- --ignored --nocapture
 UTILHELP gets program links from trusted sources: GitHub Releases, WinGet, Scoop, vendor websites, and APIs. Links are not edited by hand. When a manifest provides SHA-256, the app verifies the checksum and does not run the file on a mismatch.
 
 **Where are installers downloaded?**  
-To the `UHDOWNLOAD` folder in your Downloads (or next to the exe in portable mode). All downloaded files are also visible in the "Library" section.
+To the `UHDOWNLOAD` folder in your Downloads. All downloaded files are also visible in the "Library" section.
 
 **Do I need to be an administrator?**  
 No, not for launching and scanning. Windows asks for administrator rights only when installing programs and drivers, as with a normal installer.

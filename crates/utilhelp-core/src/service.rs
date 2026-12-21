@@ -1,3 +1,4 @@
+use crate::autostart;
 use crate::catalog::{catalog_fingerprint, changed_item_ids, item_display_name, Catalog};
 use crate::discovery::cache::{build_client, HttpCache};
 use crate::discovery::{Discovery, ResolveOutcome};
@@ -41,7 +42,6 @@ pub struct PathsInfo {
     pub downloads_dir: String,
     pub log_file: String,
     pub catalog_local: String,
-    pub portable: bool,
 }
 
 /// Источник и время последнего обновления каталога для UI.
@@ -223,6 +223,21 @@ impl AppService {
             let _ = settings.save(&paths);
         }
 
+        // Автозапуск: источник правды — запись в HKCU Run. Так подхватывается выбор
+        // пользователя при установке, а ручное удаление из автозагрузки не отменяется.
+        let registry_autostart = autostart::is_enabled();
+        if registry_autostart != settings.autostart {
+            settings.autostart = registry_autostart;
+            let _ = settings.save(&paths);
+        }
+        if registry_autostart && !autostart::is_dev_executable() {
+            // Нормализуем путь к установленному exe после переустановки или обновления.
+            // Dev-сборка не должна перезаписывать автозапуск установленной копии.
+            if let Err(err) = autostart::apply(true) {
+                crate::paths::append_log(&paths, &format!("autostart sync failed: {err}"));
+            }
+        }
+
         let ttl = settings.catalog_ttl_hours as f64;
         let discovery = Discovery::new(paths.discovery_dir(), paths.resolved_file(), ttl);
         let bus = EventBus::new();
@@ -347,7 +362,6 @@ impl AppService {
             downloads_dir: self.downloads_dir().to_string_lossy().to_string(),
             log_file: self.paths.log_file().to_string_lossy().to_string(),
             catalog_local: self.paths.catalog_local_file().to_string_lossy().to_string(),
-            portable: self.paths.portable,
         };
         Bootstrap {
             app_version: self.current_version.clone(),
@@ -388,6 +402,9 @@ impl AppService {
         incoming.legacy_detected = current.legacy_detected;
         // Избранное меняется только через toggle_favorite: устаревшая копия UI не должна его перезаписать.
         incoming.favorites = current.favorites.clone();
+        // Автозапуск меняется только через set_autostart: устаревшая копия UI не должна
+        // перезаписать состояние, переключённое из трея.
+        incoming.autostart = current.autostart;
         incoming.sanitize();
         let urls_changed = urls_changed(&current, &incoming);
         let old_ttl = current.catalog_ttl_hours;
@@ -410,6 +427,22 @@ impl AppService {
             self.bus.emit(AppEvent::LibraryChanged { listing: list_library(&self.library_dir()) });
         }
         Ok((incoming, urls_changed))
+    }
+
+    /// Переключает автозапуск из UI или трея: реестр, настройки и уведомление фронтенда.
+    pub fn set_autostart(&self, enabled: bool) -> Result<AppSettings> {
+        let _guard = self.settings_mutex.lock();
+        autostart::apply(enabled)?;
+        let mut settings = self.settings.read().clone();
+        settings.autostart = enabled;
+        if let Err(err) = settings.save(&self.paths) {
+            // Откатываем реестр, чтобы он не разошёлся с сохранёнными настройками.
+            let _ = autostart::apply(!enabled);
+            return Err(err.into());
+        }
+        *self.settings.write() = settings.clone();
+        self.bus.emit(AppEvent::SettingsChanged { settings: settings.clone() });
+        Ok(settings)
     }
 
     pub fn toggle_favorite(&self, id: &str) -> Result<Vec<String>> {
@@ -1516,6 +1549,9 @@ impl AppService {
                     return Err(UtilError::InvalidUrl(url));
                 }
             }
+            CliCommand::OpenItem { .. } | CliCommand::OpenDriverUpdater | CliCommand::SelfUpdate => {
+                // Навигацию и самообновление выполняет фронтенд по событию CliCommand/bootstrap.
+            }
             CliCommand::Open { path } => {
                 let p = PathBuf::from(&path);
                 if p.is_dir() {
@@ -2404,7 +2440,6 @@ mod tests {
                 downloads_dir: paths.default_downloads_dir.to_string_lossy().to_string(),
                 log_file: paths.log_file().to_string_lossy().to_string(),
                 catalog_local: paths.catalog_local_file().to_string_lossy().to_string(),
-                portable: true,
             },
         };
         let json = serde_json::to_value(&bootstrap).unwrap();

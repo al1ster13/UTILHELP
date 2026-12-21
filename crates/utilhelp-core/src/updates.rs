@@ -105,7 +105,7 @@ pub fn select_update_asset(candidates: &[AssetCandidate]) -> Option<&AssetCandid
         .iter()
         .find(|c| {
             let lower = c.name.to_ascii_lowercase();
-            lower.contains("setup") && !lower.contains("portable")
+            lower.contains("setup")
         })
         .copied()
         .or_else(|| valid.iter().find(|c| c.name.to_ascii_lowercase().contains("x64")).copied())
@@ -247,7 +247,7 @@ mod tests {
     #[test]
     fn selects_setup_asset_first() {
         let c = vec![
-            AssetCandidate { name: "UTILHELP-portable-x64.zip".into(), url: "https://example.com/p.zip".into(), size: None, sha256: None },
+            AssetCandidate { name: "UTILHELP-x64.zip".into(), url: "https://example.com/p.zip".into(), size: None, sha256: None },
             AssetCandidate { name: "UTILHELP_x64.exe".into(), url: "https://example.com/x64.exe".into(), size: None, sha256: None },
             AssetCandidate { name: "UTILHELP_Setup_v2.0.exe".into(), url: "https://example.com/setup.exe".into(), size: Some(10), sha256: None },
         ];

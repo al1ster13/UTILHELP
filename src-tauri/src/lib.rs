@@ -1,5 +1,7 @@
+mod background;
 mod cli;
 mod commands;
+mod tray;
 
 use cli::CliAction;
 use std::path::PathBuf;
@@ -14,7 +16,15 @@ use utilhelp_core::{AppPaths, CliCommand};
 
 /// Точка входа. Разбирает CLI до запуска GUI; тяжёлые headless-режимы не создают окно.
 pub fn run() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    // Флаг тихого старта (используется автозапуском и установщиком): окно остаётся скрытым в трее.
+    let start_minimized = raw_args
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "--minimized" | "--background"));
+    let args: Vec<String> = raw_args
+        .into_iter()
+        .filter(|arg| !matches!(arg.as_str(), "--minimized" | "--background"))
+        .collect();
     match cli::parse_args(&args) {
         CliAction::Help => {
             print_help();
@@ -48,7 +58,7 @@ pub fn run() {
             eprintln!("UTILHELP: {message}. Используйте --help.");
         }
         CliAction::Gui { initial } => {
-            run_gui(initial);
+            run_gui(initial, start_minimized);
         }
     }
 }
@@ -64,6 +74,7 @@ fn print_help() {
          utilhelp --open <путь>         открыть папку/файл в rustyfiles\n  \
          utilhelp --register-integration   зарегистрировать инструмент в HKCU\n  \
          utilhelp --unregister-integration удалить регистрацию\n  \
+         utilhelp --minimized           запустить скрыто в системном трее\n  \
          utilhelp --version | --help\n",
         version = env!("CARGO_PKG_VERSION")
     );
@@ -92,19 +103,27 @@ fn open_headless(command: &CliCommand) -> Result<(), String> {
 
 /// Команда CLI для второго экземпляра: `--open` тоже сохраняется как CliCommand::Open.
 fn command_from_args(args: &[String]) -> CliCommand {
-    match cli::parse_args(args) {
+    let filtered: Vec<String> = args
+        .iter()
+        .filter(|arg| !matches!(arg.as_str(), "--minimized" | "--background"))
+        .cloned()
+        .collect();
+    match cli::parse_args(&filtered) {
         CliAction::Gui { initial: Some(cmd) } => cmd,
         CliAction::Open(cmd) => cmd,
         _ => CliCommand::Show,
     }
 }
 
-fn run_gui(initial: Option<CliCommand>) {
+fn run_gui(initial: Option<CliCommand>, start_minimized: bool) {
     let initial_for_setup = initial.clone();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             // Второй экземпляр: показываем окно и передаём команду первому.
             let args: Vec<String> = argv.into_iter().skip(1).collect();
+            let start_minimized = args
+                .iter()
+                .any(|arg| matches!(arg.as_str(), "--minimized" | "--background"));
             let command = command_from_args(&args);
             // Сохраняем команду в pending_cli: если фронтенд ещё не подписан на события,
             // он заберёт её при bootstrap. Обработанная команда снимается из очереди в handle_cli.
@@ -121,18 +140,23 @@ fn run_gui(initial: Option<CliCommand>) {
                     });
                 }
             }
-            let _ = app.emit("utilhelp://event", AppEvent::CliCommand { command });
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
+            let _ = app.emit("utilhelp://event", AppEvent::CliCommand { command: command.clone() });
+            // Повторный тихий запуск (например, автозапуск) не должен выдёргивать окно из трея.
+            if start_minimized && matches!(command, CliCommand::Show) {
+                return;
             }
+            tray::show_main_window(app);
         }))
         .setup(move |app| {
             let handle = app.handle().clone();
             // Инициализация синхронная и без сетевых пингов: окно показывается сразу.
             let service = AppService::new(env!("CARGO_PKG_VERSION"));
             app.manage(service.clone());
+
+            // Системный трей, перехват закрытия в трей и фоновая проверка обновлений.
+            tray::setup(app, &service)?;
+            tray::setup_window_events(&handle, service.clone());
+            background::spawn_scheduler(handle.clone(), service.clone());
 
             // Пересылка событий ядра во фронтенд.
             let mut rx = service.bus.subscribe();
@@ -172,8 +196,10 @@ fn run_gui(initial: Option<CliCommand>) {
                 if let Ok(icon) = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png")) {
                     let _ = window.set_icon(icon);
                 }
-                let _ = window.show();
-                let _ = window.set_focus();
+                if !start_minimized {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
             }
 
             // Фоновые стартовые задачи запускаются независимо друг от друга:
@@ -323,6 +349,7 @@ fn run_gui(initial: Option<CliCommand>) {
             commands::library_extract,
             commands::library_set_dir,
             commands::save_settings,
+            commands::set_autostart,
             commands::toggle_favorite,
             commands::pick_folder,
             commands::pick_file,
@@ -381,5 +408,7 @@ mod tests {
             command_from_args(&args(&[r"D:\Games"])),
             CliCommand::Folder { .. }
         ));
+        assert_eq!(command_from_args(&args(&["--minimized"])), CliCommand::Show);
+        assert_eq!(command_from_args(&args(&["--background"])), CliCommand::Show);
     }
 }

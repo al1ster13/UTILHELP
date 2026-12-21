@@ -1,5 +1,6 @@
 use crate::driver_updates::{DriverScanReport, DriverUpdateJob};
 use crate::model::{AppUpdateInfo, LibraryListing, ResolvedRelease, ScanReport, ToolsStatus};
+use crate::settings::AppSettings;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
@@ -41,10 +42,15 @@ pub enum AppEvent {
     AppUpdate { info: AppUpdateInfo },
     AppUpdateProgress { received: u64, total: Option<u64>, state: String },
     Toast { level: String, title: String, message: String },
+    /// Информационное сообщение, которое показывается даже при выключенных уведомлениях
+    /// (например, итог ручной проверки обновлений из трея).
+    Notice { title: String, message: String },
     CliCommand { command: CliCommand },
+    /// Настройки изменены из оболочки (например, переключателем автозапуска в трее).
+    SettingsChanged { settings: AppSettings },
 }
 
-/// Команды, пришедшие из второй копии процесса или CLI.
+/// Команды, пришедшие из второй копии процесса, CLI или системного уведомления.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum CliCommand {
@@ -52,6 +58,12 @@ pub enum CliCommand {
     Folder { path: String },
     Download { url: String },
     Open { path: String },
+    /// Открыть карточку продукта или драйвера в каталоге.
+    OpenItem { kind: String, id: String },
+    /// Открыть центр обновления драйверов (обновление Windows Update).
+    OpenDriverUpdater,
+    /// Запустить скачивание и установку обновления UTILHELP.
+    SelfUpdate,
 }
 
 #[derive(Clone)]

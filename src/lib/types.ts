@@ -316,6 +316,9 @@ export interface AppSettings {
   auto_install_after_download: boolean;
   notifications_enabled: boolean;
   notification_sounds: boolean;
+  close_to_tray: boolean;
+  autostart: boolean;
+  background_update_check: boolean;
   download_engine: 'builtin' | 'hyperdownload' | string;
   max_concurrent_downloads: number;
   rustyfiles_path: string;
@@ -336,7 +339,6 @@ export interface PathsInfo {
   downloads_dir: string;
   log_file: string;
   catalog_local: string;
-  portable: boolean;
 }
 
 export interface CatalogProgress {
@@ -349,7 +351,10 @@ export type CliCommand =
   | { action: 'show' }
   | { action: 'folder'; path: string }
   | { action: 'download'; url: string }
-  | { action: 'open'; path: string };
+  | { action: 'open'; path: string }
+  | { action: 'open_item'; kind: 'program' | 'driver' | string; id: string }
+  | { action: 'open_driver_updater' }
+  | { action: 'self_update' };
 
 export interface Bootstrap {
   app_version: string;
@@ -415,7 +420,9 @@ export type AppEvent =
   | { type: 'app_update'; info: AppUpdateInfo }
   | { type: 'app_update_progress'; received: number; total?: number | null; state: string }
   | { type: 'toast'; level: ToastLevel; title: string; message: string }
-  | { type: 'cli_command'; command: CliCommand };
+  | { type: 'notice'; title: string; message: string }
+  | { type: 'cli_command'; command: CliCommand }
+  | { type: 'settings_changed'; settings: AppSettings };
 
 export type ToastLevel = 'info' | 'success' | 'warning' | 'error';
 

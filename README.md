@@ -100,6 +100,8 @@ UTILHELP рассчитан на обычных пользователей Windo
 | **Библиотека** | Все скачанные файлы в `UHDOWNLOAD`: запуск установщиков, распаковка архивов, показ в rustyfiles, удаление. |
 | **Интерфейс** | Frameless-окно с эффектом Mica, 12 цветовых тем, переключение RU/EN без перезапуска и приветствие по имени пользователя Windows. |
 | **Интеграции** | rustyfiles, HyperDownload (aria2 JSON-RPC), rarchive и регистрация приложения как внешнего инструмента. |
+| **Трей и автозапуск** | Работа в системном трее, контекстное меню (открыть, проверить обновления, автозапуск, выход) и запуск вместе с Windows. |
+| **Фон и уведомления** | Проверка обновлений в фоне каждые 2 часа, нативные уведомления Windows с переходом в карточку и самообновлением. |
 
 <img alt="Баннер UTILHELP: программы, драйверы и обновления — просто" src="assets/readme/ru/banner.png" width="100%">
 
@@ -219,6 +221,7 @@ utilhelp --download <url>          скачать файл в UHDOWNLOAD
 utilhelp --open <путь>             открыть папку или файл в rustyfiles без окна
 utilhelp --register-integration    зарегистрировать инструмент в HKCU
 utilhelp --unregister-integration  удалить регистрацию
+utilhelp --minimized               запустить скрыто в трее
 utilhelp --version | --help
 ```
 
@@ -237,14 +240,15 @@ utilhelp --version | --help
 
 ## Данные и пути
 
-| Что | Обычный режим | Portable (`PORTABLE_MODE.txt` рядом с exe) |
-|---|---|---|
-| Настройки, кэш, логи | `%APPDATA%\UTILHELP\data` | `<exe_dir>\data` |
-| Загрузки | `%USERPROFILE%\Downloads\UHDOWNLOAD` | `<exe_dir>\UHDOWNLOAD` |
-| Локальный каталог | `%APPDATA%\UTILHELP\data\catalog.local.json` | `<exe_dir>\data\catalog.local.json` |
-| Снимок релизов | `...\data\resolved.json` | `...\data\resolved.json` |
-| Кэш скана | `...\data\scan_cache.json` | `...\data\scan_cache.json` |
-| Кэш проверки драйверов | `...\data\cache\driver_updates\scan.json` | `<exe_dir>\data\cache\driver_updates\scan.json` |
+| Что | Путь |
+|---|---|
+| Настройки, кэш, логи | `%APPDATA%\UTILHELP\data` |
+| Загрузки | `%USERPROFILE%\Downloads\UHDOWNLOAD` |
+| Локальный каталог | `%APPDATA%\UTILHELP\data\catalog.local.json` |
+| Снимок релизов | `...\data\resolved.json` |
+| Кэш скана | `...\data\scan_cache.json` |
+| Кэш проверки драйверов | `...\data\cache\driver_updates\scan.json` |
+| Уведомлённые версии | `...\data\notified_updates.json` |
 
 ## Структура проекта
 
@@ -312,7 +316,7 @@ cargo test -p utilhelp-core update_live -- --ignored --nocapture
 UTILHELP берёт ссылки на программы из проверенных источников: GitHub Releases, WinGet, Scoop, сайтов производителей и API. Ссылки не редактируются вручную. Если в манифесте указана SHA-256, приложение сверяет контрольную сумму и не запускает файл при несовпадении.
 
 **Куда скачиваются установщики?**  
-В папку `UHDOWNLOAD` в ваших «Загрузках» (или рядом с exe в portable-режиме). Все скачанные файлы также видны в разделе «Библиотека».
+В папку `UHDOWNLOAD` в ваших «Загрузках». Все скачанные файлы также видны в разделе «Библиотека».
 
 **Нужно ли быть администратором?**  
 Для запуска и сканирования — нет. Windows запросит права администратора только при установке программ и драйверов, как и при обычном запуске установщика.

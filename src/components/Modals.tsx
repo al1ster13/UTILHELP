@@ -130,7 +130,7 @@ export function UpdateModal({ info, lang, progress, downloadedPath, busy, onDown
           <span className="grow" />
           <button type="button" className="btn btn-secondary" onClick={requestClose} disabled={busy}>{t(lang, 'update.later')}</button>
           {downloadedPath ? (
-            <button type="button" className="btn btn-primary" onClick={onInstall}><Download size={14} />{t(lang, 'settings.installUpdate')}</button>
+            <button type="button" className="btn btn-primary" onClick={onInstall} disabled={busy}>{busy ? <Loader2 size={14} className="spin" /> : <Download size={14} />}{t(lang, 'settings.installUpdate')}</button>
           ) : (
             <button type="button" className="btn btn-primary" onClick={onDownload} disabled={busy || !info.asset_url}>
               {busy ? <Loader2 size={14} className="spin" /> : <Download size={14} />}

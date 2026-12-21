@@ -260,9 +260,6 @@ export function SettingsPage({
           <h1 className="page-title">{t(lang, 'nav.settings')}</h1>
           <p className="page-subtitle">{t(lang, 'settings.subtitle')}</p>
         </div>
-        <div className="page-actions">
-          <span className={`badge ${paths.portable ? 'badge-update' : 'badge-muted'}`}>{paths.portable ? t(lang, 'settings.portableOn') : t(lang, 'settings.portableOff')}</span>
-        </div>
       </div>
 
       <div className="settings-layout">
@@ -425,6 +422,22 @@ export function SettingsPage({
               </div>
               <div className="setting-control"><Toggle on={settings.notification_sounds} onChange={(v) => onUpdate({ notification_sounds: v })} label={t(lang, 'settings.sounds')} /></div>
             </div>
+
+            <div className="setting-row">
+              <div className="setting-info">
+                <div className="setting-label">{t(lang, 'settings.closeToTray')}</div>
+                <div className="setting-hint">{t(lang, 'settings.closeToTrayHint')}</div>
+              </div>
+              <div className="setting-control"><Toggle on={settings.close_to_tray} onChange={(v) => onUpdate({ close_to_tray: v })} label={t(lang, 'settings.closeToTray')} /></div>
+            </div>
+
+            <div className="setting-row">
+              <div className="setting-info">
+                <div className="setting-label">{t(lang, 'settings.autostart')}</div>
+                <div className="setting-hint">{t(lang, 'settings.autostartHint')}</div>
+              </div>
+              <div className="setting-control"><Toggle on={settings.autostart} onChange={(v) => onUpdate({ autostart: v })} label={t(lang, 'settings.autostart')} /></div>
+            </div>
           </section>
 
           {/* ===== Загрузки ===== */}
@@ -507,6 +520,14 @@ export function SettingsPage({
               <div className="setting-control"><Toggle on={settings.auto_check_updates} onChange={(v) => onUpdate({ auto_check_updates: v })} label={t(lang, 'settings.autoUpdate')} /></div>
             </div>
 
+            <div className="setting-row">
+              <div className="setting-info">
+                <div className="setting-label">{t(lang, 'settings.backgroundUpdateCheck')}</div>
+                <div className="setting-hint">{t(lang, 'settings.backgroundUpdateCheckHint')}</div>
+              </div>
+              <div className="setting-control"><Toggle on={settings.background_update_check} onChange={(v) => onUpdate({ background_update_check: v })} label={t(lang, 'settings.backgroundUpdateCheck')} /></div>
+            </div>
+
             <div className="update-box" style={{ marginTop: 8 }}>
               <span className={`update-box-icon ${updateBoxState}`} aria-hidden="true">
                 {updateBoxState === 'new' ? <ArrowUpCircle size={18} /> : updateBoxState === 'err' ? <TriangleAlert size={18} /> : <CheckCircle2 size={18} />}
@@ -563,7 +584,9 @@ export function SettingsPage({
                   </>
                 )}
                 {updatePath && (
-                  <button type="button" className="btn btn-primary btn-sm" onClick={onInstallUpdate}><Download size={14} />{t(lang, 'settings.installUpdate')}</button>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={onInstallUpdate} disabled={updateBusy}>
+                    {updateBusy ? <Loader2 size={14} className="spin" /> : <Download size={14} />}{t(lang, 'settings.installUpdate')}
+                  </button>
                 )}
               </div>
             </div>

@@ -68,6 +68,12 @@ pub struct AppSettings {
     pub auto_install_after_download: bool,
     pub notifications_enabled: bool,
     pub notification_sounds: bool,
+    /// Сворачивать окно в системный трей при закрытии или сворачивании.
+    pub close_to_tray: bool,
+    /// Запускать UTILHELP при входе в Windows (HKCU Run).
+    pub autostart: bool,
+    /// Периодическая проверка обновлений в фоне каждые 2 часа.
+    pub background_update_check: bool,
     pub download_engine: String,
     pub max_concurrent_downloads: u32,
     pub rustyfiles_path: String,
@@ -107,6 +113,9 @@ impl Default for AppSettings {
             auto_install_after_download: false,
             notifications_enabled: true,
             notification_sounds: default_notification_sounds(),
+            close_to_tray: true,
+            autostart: false,
+            background_update_check: true,
             download_engine: default_download_engine(),
             max_concurrent_downloads: default_max_concurrent_downloads(),
             rustyfiles_path: String::new(),
@@ -258,7 +267,7 @@ impl AppSettings {
         format!("{server}/api/v1/news")
     }
 
-    /// Фактический каталог загрузок с учётом настройки и portable-режима.
+    /// Фактический каталог загрузок с учётом настройки.
     pub fn effective_downloads_dir(&self, paths: &AppPaths) -> std::path::PathBuf {
         let custom = self.downloads_dir.trim();
         if !custom.is_empty() {

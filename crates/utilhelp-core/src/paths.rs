@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-/// Пути приложения. Не-portable: данные в %APPDATA%\UTILHELP\data,
+/// Пути приложения: данные в %APPDATA%\UTILHELP\data,
 /// загрузки в %USERPROFILE%\Downloads\UHDOWNLOAD.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppPaths {
@@ -9,7 +9,6 @@ pub struct AppPaths {
     pub logs_dir: PathBuf,
     pub default_downloads_dir: PathBuf,
     pub exe_dir: PathBuf,
-    pub portable: bool,
 }
 
 impl AppPaths {
@@ -18,25 +17,15 @@ impl AppPaths {
             .ok()
             .and_then(|p| p.parent().map(Path::to_path_buf))
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-        let portable = exe_dir.join("PORTABLE_MODE.txt").exists();
-        let data_dir = if portable {
-            exe_dir.join("data")
-        } else {
-            appdata_dir().join("UTILHELP").join("data")
-        };
-        let default_downloads_dir = if portable {
-            exe_dir.join("UHDOWNLOAD")
-        } else {
-            default_downloads_root().join("UHDOWNLOAD")
-        };
-        Self::from_parts(data_dir, default_downloads_dir, exe_dir, portable)
+        let data_dir = appdata_dir().join("UTILHELP").join("data");
+        let default_downloads_dir = default_downloads_root().join("UHDOWNLOAD");
+        Self::from_parts(data_dir, default_downloads_dir, exe_dir)
     }
 
     pub fn from_parts(
         data_dir: PathBuf,
         default_downloads_dir: PathBuf,
         exe_dir: PathBuf,
-        portable: bool,
     ) -> Self {
         Self {
             cache_dir: data_dir.join("cache"),
@@ -44,7 +33,6 @@ impl AppPaths {
             data_dir,
             default_downloads_dir,
             exe_dir,
-            portable,
         }
     }
 
@@ -54,7 +42,6 @@ impl AppPaths {
             root.join("data"),
             root.join("UHDOWNLOAD"),
             root.to_path_buf(),
-            true,
         )
     }
 
@@ -89,6 +76,11 @@ impl AppPaths {
 
     pub fn log_file(&self) -> PathBuf {
         self.logs_dir.join("utilhelp.log")
+    }
+
+    /// Файл с уже отправленными уведомлениями об обновлениях (защита от повторов).
+    pub fn notified_updates_file(&self) -> PathBuf {
+        self.data_dir.join("notified_updates.json")
     }
 
     pub fn downloads_metadata_file(&self) -> PathBuf {

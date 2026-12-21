@@ -2,6 +2,7 @@
 //! библиотека, новости, обновления и интеграции с rustyfiles.
 //! Не зависит от Tauri и может тестироваться отдельно.
 
+pub mod autostart;
 pub mod catalog;
 pub mod discovery;
 pub mod downloads;

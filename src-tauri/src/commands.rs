@@ -153,7 +153,7 @@ pub fn library_set_dir(service: Svc<'_>, dir: Option<String>) -> Result<LibraryL
 }
 
 #[tauri::command]
-pub async fn save_settings(service: Svc<'_>, settings: AppSettings) -> Result<AppSettings, String> {
+pub async fn save_settings(app: AppHandle, service: Svc<'_>, settings: AppSettings) -> Result<AppSettings, String> {
     let service = service.inner().clone();
     let requested_server_url = settings.server_url.trim().to_string();
     // Чтение старых настроек и сохранение идут под одним мьютексом сервиса.
@@ -177,6 +177,14 @@ pub async fn save_settings(service: Svc<'_>, settings: AppSettings) -> Result<Ap
             let _ = svc.reload_for_url_change().await;
         });
     }
+    crate::tray::sync_menu(&app, &saved);
+    Ok(saved)
+}
+
+#[tauri::command]
+pub fn set_autostart(app: AppHandle, service: Svc<'_>, enabled: bool) -> Result<AppSettings, String> {
+    let saved = service.inner().set_autostart(enabled).map_err(to_err)?;
+    crate::tray::sync_menu(&app, &saved);
     Ok(saved)
 }
 
@@ -329,6 +337,7 @@ pub async fn handle_cli_command(service: Svc<'_>, command: CliCommand) -> Result
 
 #[tauri::command]
 pub fn window_minimize(window: WebviewWindow) -> Result<(), String> {
+    // Кнопка «Свернуть» оставляет окно на панели задач; в трей уходит только по «Закрыть».
     window.minimize().map_err(to_err)
 }
 
