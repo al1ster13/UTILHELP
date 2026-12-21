@@ -327,9 +327,15 @@ AMD's official files cannot be reliably downloaded automatically: the site requi
 **The app does not start — what should I check?**  
 Make sure you have Windows 10/11 x64 and WebView2 installed (it is built into Windows 11). If the problem remains, download the latest release from Releases or rebuild the app using the instructions below.
 
+## Contributing
+
+- [Contributing guide](CONTRIBUTING.md) — build, tests, and pull request rules.
+- [Security policy](SECURITY.md) — how to report a vulnerability privately.
+- [Code of conduct](CODE_OF_CONDUCT.md) and [support](SUPPORT.md).
+
 ## License
 
-Released under the **MIT** license.
+Released under the **MIT** license (see [LICENSE](LICENSE)).
 
 Third-party icons: [Simple Icons](https://simpleicons.org/) (CC0), [Lucide](https://lucide.dev/) (ISC).  
 Integration with [rustyfiles](https://github.com/gelenmedya/rustyfiles) and HyperDownload.

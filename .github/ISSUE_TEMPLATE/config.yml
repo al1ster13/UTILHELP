@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/al1ster13/UTILHELP/security/advisories/new
+    about: Please report security issues privately, not as public issues.
+  - name: Telegram
+    url: https://t.me/UTILHELP
+    about: Ask a question or follow project news.

@@ -25,3 +25,9 @@ target-build/
 *.md
 !README.md
 !README.en.md
+!SECURITY.md
+!CONTRIBUTING.md
+!CODE_OF_CONDUCT.md
+!SUPPORT.md
+!.github/
+!.github/**
