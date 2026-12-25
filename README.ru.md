@@ -5,7 +5,7 @@
 
 <div align="center">
 
-<img src="assets/icon.svg" width="92" alt="UTILHELP" />
+<img src="assets/readme/ru/banner.png" width="100%" alt="UTILHELP — программы, драйверы и обновления — просто" />
 
 # UTILHELP
 
@@ -13,15 +13,15 @@
 
 Программа, которая сама находит свежие версии, скачивает установщики и помогает обновить компьютер без поиска по сайтам производителей.
 
-![Версия](https://img.shields.io/badge/version-2.1.0-e11d48?style=flat-square&labelColor=232326)
-![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-2563eb?style=flat-square&labelColor=232326&logo=windows11&logoColor=white)
-![Rust](https://img.shields.io/badge/Rust-2024-334155?style=flat-square&labelColor=232326&logo=rust&logoColor=white)
-![Tauri](https://img.shields.io/badge/Tauri-v2-0ea5e9?style=flat-square&labelColor=232326&logo=tauri&logoColor=white)
-![React](https://img.shields.io/badge/React-19-0891b2?style=flat-square&labelColor=232326&logo=react&logoColor=white)
-![Лицензия](https://img.shields.io/badge/license-MIT-16a34a?style=flat-square&labelColor=232326)
-[![SourceForge](https://img.shields.io/badge/SourceForge-utilhelp-FF6600?style=flat-square&labelColor=232326&logo=sourceforge&logoColor=white)](https://sourceforge.net/projects/utilhelp/)
+![Версия](https://img.shields.io/badge/version-2.1.0-e4e4e7?style=flat-square&labelColor=0e0e11)
+![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-f4f4f5?style=flat-square&labelColor=0e0e11&logo=windows11&logoColor=white)
+![Rust](https://img.shields.io/badge/Rust-2024-f4f4f5?style=flat-square&labelColor=0e0e11&logo=rust&logoColor=white)
+![Tauri](https://img.shields.io/badge/Tauri-v2-f4f4f5?style=flat-square&labelColor=0e0e11&logo=tauri&logoColor=white)
+![React](https://img.shields.io/badge/React-19-f4f4f5?style=flat-square&labelColor=0e0e11&logo=react&logoColor=white)
+![Лицензия](https://img.shields.io/badge/license-MIT-f4f4f5?style=flat-square&labelColor=0e0e11)
+[![SourceForge](https://img.shields.io/badge/SourceForge-utilhelp-f4f4f5?style=flat-square&labelColor=0e0e11&logo=sourceforge&logoColor=white)](https://sourceforge.net/projects/utilhelp/)
 
-[![Скачать для Windows](https://img.shields.io/badge/Скачать_для_Windows-e11d48?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/al1ster13/UTILHELP/releases)
+[![Скачать для Windows](https://img.shields.io/badge/Скачать_для_Windows-f4f4f5?style=for-the-badge&logo=windows11&logoColor=0e0e11)](https://github.com/al1ster13/UTILHELP/releases)
 
 **Релиз скоро**
 
@@ -99,12 +99,10 @@ UTILHELP рассчитан на обычных пользователей Windo
 | **Auto-Discovery** | Автоматически находит актуальные версии и прямые ссылки на установщики. Добавлять ссылки вручную не нужно. |
 | **Загрузки** | Очередь, пауза, докачка, проверка контрольной суммы, защита от path traversal и коллизий имён. |
 | **Библиотека** | Все скачанные файлы в `UHDOWNLOAD`: запуск установщиков, распаковка архивов, показ в rustyfiles, удаление. |
-| **Интерфейс** | Frameless-окно с эффектом Mica, 12 цветовых тем, переключение RU/EN без перезапуска и приветствие по имени пользователя Windows. |
+| **Интерфейс** | Frameless-окно с эффектами Mica, Mica Alt и Стекло, каталог цветовых тем, переключение RU/EN без перезапуска и приветствие по имени пользователя Windows. |
 | **Интеграции** | rustyfiles, HyperDownload (aria2 JSON-RPC), rarchive и регистрация приложения как внешнего инструмента. |
 | **Трей и автозапуск** | Работа в системном трее, контекстное меню (открыть, проверить обновления, автозапуск, выход) и запуск вместе с Windows. |
 | **Фон и уведомления** | Проверка обновлений в фоне каждые 2 часа, нативные уведомления Windows с переходом в карточку и самообновлением. |
-
-<img alt="Баннер UTILHELP: программы, драйверы и обновления — просто" src="assets/readme/ru/banner.png" width="100%">
 
 ## Как это работает внутри
 
@@ -168,14 +166,14 @@ flowchart LR
 
 ### Интерфейс
 
-- Frameless-окно с эффектом Mica и собственной строкой заголовка.
-- **12 тем**: Графит, Полночь, Изумруд, Фиалка, Кармин, Янтарь, Океан, Норд, Дневной свет, Бумага, Мята, Лаванда (8 тёмных и 4 светлые).
+- Frameless-окно с собственной строкой заголовка и выбором фона: без эффекта, Mica, Mica Alt или Стекло.
+- **Каталог тем**: тёмные и светлые палитры — от Графита, Полуночи, Изумруда и Кармина до Catppuccin, Tokyo Night, Gruvbox, Monokai и Solarized.
 - Переключение языка RU/EN без перезапуска, настройки применяются сразу.
 - Приветствие на главном экране использует имя пользователя Windows (`USERNAME`), а не имя компьютера.
 
-<img alt="Настройки интерфейса: каталог из 12 цветовых тем, включая тёмные и светлые палитры" src="assets/readme/ru/themes.png" width="100%">
+<img alt="Настройки интерфейса: каталог цветовых тем, включая тёмные и светлые палитры" src="assets/readme/ru/themes.png" width="100%">
 
-<sub>Каталог тем: 12 палитр, выбор применяется сразу и сохраняется в настройках.</sub>
+<sub>Каталог тем: тёмные и светлые палитры, выбор применяется сразу и сохраняется в настройках.</sub>
 
 ## Установка и запуск
 

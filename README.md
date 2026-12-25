@@ -5,7 +5,7 @@
 
 <div align="center">
 
-<img src="assets/icon.svg" width="92" alt="UTILHELP" />
+<img src="assets/readme/en/banner.png" width="100%" alt="UTILHELP — programs, drivers and updates, made simple" />
 
 # UTILHELP
 
@@ -13,15 +13,15 @@
 
 It finds the latest versions for you, downloads installers, and helps keep your PC up to date — without digging through vendor websites.
 
-![Version](https://img.shields.io/badge/version-2.1.0-e11d48?style=flat-square&labelColor=232326)
-![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-2563eb?style=flat-square&labelColor=232326&logo=windows11&logoColor=white)
-![Rust](https://img.shields.io/badge/Rust-2024-334155?style=flat-square&labelColor=232326&logo=rust&logoColor=white)
-![Tauri](https://img.shields.io/badge/Tauri-v2-0ea5e9?style=flat-square&labelColor=232326&logo=tauri&logoColor=white)
-![React](https://img.shields.io/badge/React-19-0891b2?style=flat-square&labelColor=232326&logo=react&logoColor=white)
-![License](https://img.shields.io/badge/license-MIT-16a34a?style=flat-square&labelColor=232326)
-[![SourceForge](https://img.shields.io/badge/SourceForge-utilhelp-FF6600?style=flat-square&labelColor=232326&logo=sourceforge&logoColor=white)](https://sourceforge.net/projects/utilhelp/)
+![Version](https://img.shields.io/badge/version-2.1.0-e4e4e7?style=flat-square&labelColor=0e0e11&logoColor=white)
+![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-f4f4f5?style=flat-square&labelColor=0e0e11&logo=windows11&logoColor=white)
+![Rust](https://img.shields.io/badge/Rust-2024-f4f4f5?style=flat-square&labelColor=0e0e11&logo=rust&logoColor=white)
+![Tauri](https://img.shields.io/badge/Tauri-v2-f4f4f5?style=flat-square&labelColor=0e0e11&logo=tauri&logoColor=white)
+![React](https://img.shields.io/badge/React-19-f4f4f5?style=flat-square&labelColor=0e0e11&logo=react&logoColor=white)
+![License](https://img.shields.io/badge/license-MIT-f4f4f5?style=flat-square&labelColor=0e0e11)
+[![SourceForge](https://img.shields.io/badge/SourceForge-utilhelp-f4f4f5?style=flat-square&labelColor=0e0e11&logo=sourceforge&logoColor=white)](https://sourceforge.net/projects/utilhelp/)
 
-[![Download for Windows](https://img.shields.io/badge/Download_for_Windows-e11d48?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/al1ster13/UTILHELP/releases)
+[![Download for Windows](https://img.shields.io/badge/Download_for_Windows-f4f4f5?style=for-the-badge&logo=windows11&logoColor=0e0e11)](https://github.com/al1ster13/UTILHELP/releases)
 
 **Release coming soon**
 
@@ -99,12 +99,10 @@ UTILHELP is made for everyday Windows users who want a fast, simple way to keep 
 | **Auto-Discovery** | Finds the latest versions and direct installer links automatically. No manual link editing. |
 | **Downloads** | Queue, pause, resume, checksum verification, path traversal and file name collision protection. |
 | **Library** | All downloaded files in `UHDOWNLOAD`: run installers, extract archives, reveal in rustyfiles, delete. |
-| **Interface** | Frameless Mica window, 12 color themes, live RU/EN switching, and a greeting based on the Windows user name. |
+| **Interface** | Frameless window with Mica, Mica Alt and Glass backdrops, a color theme catalog, live RU/EN switching, and a greeting based on the Windows user name. |
 | **Integrations** | rustyfiles, HyperDownload (aria2 JSON-RPC), rarchive, and registration as an external tool. |
 | **Tray and autostart** | Runs in the system tray, with a context menu (open, check now, autostart, quit) and an option to start with Windows. |
 | **Background and notifications** | Background update checks every 2 hours, native Windows toasts that open the matching item and trigger self-update. |
-
-<img alt="UTILHELP banner: programs, drivers and updates — made simple" src="assets/readme/en/banner.png" width="100%">
 
 ## How it works inside
 
@@ -168,14 +166,14 @@ The **"Drivers" → "Driver updates"** tab:
 
 ### Interface
 
-- Frameless window with the Mica effect and a custom title bar.
-- **12 themes**: Graphite, Midnight, Emerald, Violet, Crimson, Amber, Ocean, Nord, Daylight, Paper, Mint, Lavender (8 dark and 4 light).
+- Frameless window with a custom title bar and selectable backdrops: none, Mica, Mica Alt or Glass.
+- **Theme catalog**: dark and light palettes — from Graphite, Midnight, Emerald and Crimson to Catppuccin, Tokyo Night, Gruvbox, Monokai and Solarized.
 - Live RU/EN switching without restart; settings apply immediately.
 - The home screen greeting uses the Windows user name (`USERNAME`), not the computer name.
 
-<img alt="Interface settings: a catalog of 12 color themes, including dark and light palettes" src="assets/readme/en/themes.png" width="100%">
+<img alt="Interface settings: a color theme catalog with dark and light palettes" src="assets/readme/en/themes.png" width="100%">
 
-<sub>Theme catalog: 12 palettes, applied immediately and saved in settings.</sub>
+<sub>Theme catalog: dark and light palettes, applied immediately and saved in settings.</sub>
 
 ## Install and run
 
