@@ -11,7 +11,7 @@ import {
 import { humanizeError } from './lib/errors';
 import { localized, t } from './lib/i18n';
 import { manualDownloadUrl } from './lib/manualDownload';
-import { applyThemeToDocument, resolveTheme } from './lib/themes';
+import { applyThemeToDocument, resolveBackdrop, resolveTheme } from './lib/themes';
 import type {
   AppEvent,
   AppSettings,
@@ -855,24 +855,27 @@ export default function App() {
     if (isScanStale(current.report)) void scanDriverUpdatesRef.current();
   }, [page, driverView, driverUpdater.scanning, driverUpdater.job?.running, driverUpdater.report.scanned_at]);
 
-  // ===== Тема, палитра из каталога тем, Mica, язык =====
+  // ===== Тема, палитра из каталога тем, фон окна (Mica / Mica Alt / Стекло), язык =====
   useEffect(() => {
     if (!settings) return;
     const media = window.matchMedia('(prefers-color-scheme: dark)');
-    let lastWindowAppearance = '';
+    let lastWindowState = '';
     const apply = () => {
       const resolved = resolveTheme(settings, media.matches);
+      const backdrop = resolveBackdrop(settings);
       applyThemeToDocument(resolved, settings.reduce_motion, settings.language);
-      document.documentElement.dataset.mica = String(settings.mica);
-      if (resolved.appearance !== lastWindowAppearance) {
-        lastWindowAppearance = resolved.appearance;
-        void api.setWindowTheme(resolved.appearance, settings.mica).catch(() => {});
+      document.documentElement.dataset.mica = String(backdrop !== 'none');
+      document.documentElement.dataset.backdrop = backdrop;
+      const state = `${resolved.appearance}:${backdrop}`;
+      if (state !== lastWindowState) {
+        lastWindowState = state;
+        void api.setWindowTheme(resolved.appearance, backdrop !== 'none', backdrop).catch(() => {});
       }
     };
     apply();
     media.addEventListener('change', apply);
     return () => media.removeEventListener('change', apply);
-  }, [settings?.theme, settings?.palette, settings?.mica, settings?.reduce_motion, settings?.language]);
+  }, [settings?.theme, settings?.palette, settings?.mica, settings?.backdrop, settings?.reduce_motion, settings?.language]);
 
   // ===== Горячие клавиши =====
   useEffect(() => {

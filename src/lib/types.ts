@@ -296,12 +296,15 @@ export interface AppUpdateInfo {
   error?: string | null;
 }
 
+export type WindowBackdrop = 'none' | 'mica' | 'mica-alt' | 'glass';
+
 export interface AppSettings {
   version: number;
   language: Lang;
   theme: Theme;
   palette: string;
   mica: boolean;
+  backdrop?: string;
   reduce_motion: boolean;
   downloads_dir: string;
   view_programs: ViewMode;

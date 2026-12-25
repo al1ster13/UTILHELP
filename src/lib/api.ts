@@ -66,7 +66,7 @@ export const api = {
   windowMinimize: () => invoke<void>('window_minimize'),
   windowToggleMaximize: () => invoke<boolean>('window_toggle_maximize'),
   windowClose: () => invoke<void>('window_close'),
-  setWindowTheme: (theme: string, mica: boolean) => invoke<void>('set_window_theme', { theme, mica }),
+  setWindowTheme: (theme: string, mica: boolean, backdrop: string) => invoke<void>('set_window_theme', { theme, mica, backdrop }),
 };
 
 export function scanDriverUpdates(): Promise<DriverScanReport> {

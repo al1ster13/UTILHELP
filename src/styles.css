@@ -3,14 +3,14 @@
   color-scheme: dark;
   --font: 'Segoe UI Variable Text', 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --mono: 'Cascadia Code', 'Cascadia Mono', Consolas, monospace;
-  --accent: #ff772f;
-  --accent-strong: #ff853f;
-  --accent-soft: rgba(255, 119, 47, 0.12);
-  --accent-border: rgba(255, 119, 47, 0.42);
-  --accent-text: #1b0e05;
+  --accent: #e4e4e7;
+  --accent-strong: #f4f4f5;
+  --accent-soft: rgba(228, 228, 231, 0.12);
+  --accent-border: rgba(228, 228, 231, 0.42);
+  --accent-text: #111113;
   --accent-gradient: linear-gradient(145deg, var(--accent-strong), var(--accent));
-  --hero-from: #24272d;
-  --hero-to: #18191c;
+  --hero-from: #1e1e24;
+  --hero-to: #0e0e11;
   --success: #3ecf8e;
   --success-soft: rgba(62, 207, 142, 0.13);
   --warning: #f2b84b;
@@ -19,19 +19,19 @@
   --danger-soft: rgba(255, 93, 93, 0.13);
   --info: #7bb7ff;
   --info-soft: rgba(98, 168, 255, 0.13);
-  --bg: #111214;
-  --bg-translucent: rgba(17, 18, 20, 0.86);
-  --panel: #18191c;
-  --panel-translucent: rgba(24, 25, 28, 0.78);
-  --card: #1f2126;
-  --card-hover: #24272d;
-  --card-2: #262930;
+  --bg: #060608;
+  --bg-translucent: rgba(6, 6, 8, 0.88);
+  --panel: #0e0e11;
+  --panel-translucent: rgba(14, 14, 17, 0.82);
+  --card: #16161a;
+  --card-hover: #1e1e24;
+  --card-2: #26262e;
   --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.15);
-  --border-input: #6c6d71;
-  --text: #f4f5f7;
-  --text-2: #a2a7b2;
-  --text-3: #8c919c;
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --border-input: #70707a;
+  --text: #fafafa;
+  --text-2: #b4b4be;
+  --text-3: #9c9ca8;
   --shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
   --radius: 16px;
   --radius-sm: 12px;
@@ -115,6 +115,16 @@ h1, h2, h3, h4, p { margin: 0; }
 html[data-mica='true'] .app-shell {
   background: var(--bg-translucent);
   backdrop-filter: blur(26px) saturate(125%);
+}
+/* Mica Alt (Tabbed): более плотный и контрастный материал, тонкая вуаль поверх системного фона. */
+html[data-backdrop='mica-alt'] .app-shell {
+  background: var(--bg-translucent);
+  backdrop-filter: blur(12px) saturate(110%);
+}
+/* Стекло (Glass): глубокое стекло на базе системного Acrylic с усиленным размытием фона. */
+html[data-backdrop='glass'] .app-shell {
+  background: color-mix(in srgb, var(--bg) 62%, transparent);
+  backdrop-filter: blur(40px) saturate(150%);
 }
 .titlebar {
   height: var(--titlebar-h);

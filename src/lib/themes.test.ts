@@ -61,10 +61,11 @@ const TEXT_TOKENS = ['--text', '--text-2', '--text-3'] as const;
 const SEMANTIC_TOKENS = ['--success', '--warning', '--danger', '--info'] as const;
 
 describe('контраст палитр WCAG AA', () => {
-  it('содержит 12 палитр: 8 тёмных и 4 светлых', () => {
-    expect(THEME_PALETTES).toHaveLength(12);
-    expect(THEME_PALETTES.filter((palette) => palette.appearance === 'dark')).toHaveLength(8);
-    expect(THEME_PALETTES.filter((palette) => palette.appearance === 'light')).toHaveLength(4);
+  it('содержит 30 палитр: 20 тёмных и 10 светлых с уникальными id', () => {
+    expect(THEME_PALETTES).toHaveLength(30);
+    expect(THEME_PALETTES.filter((palette) => palette.appearance === 'dark')).toHaveLength(20);
+    expect(THEME_PALETTES.filter((palette) => palette.appearance === 'light')).toHaveLength(10);
+    expect(new Set(THEME_PALETTES.map((palette) => palette.id)).size).toBe(30);
   });
 
   it.each(THEME_PALETTES.map((palette) => [palette.id, palette] as const))(

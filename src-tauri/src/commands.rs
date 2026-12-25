@@ -15,23 +15,44 @@ fn to_err<E: std::fmt::Display>(err: E) -> String {
     err.to_string()
 }
 
-pub(crate) fn apply_backdrop(window: &WebviewWindow, theme: &str, mica: bool) {
+pub(crate) fn apply_backdrop(window: &WebviewWindow, theme: &str, backdrop: &str, mica: bool) {
     #[cfg(target_os = "windows")]
     {
-        if mica {
-            let dark = match theme {
-                "light" => Some(false),
-                "dark" => Some(true),
-                _ => None,
-            };
-            let _ = window_vibrancy::apply_mica(window, dark);
-        } else {
-            let _ = window_vibrancy::clear_mica(window);
+        let mode = match backdrop {
+            "hyperglass" => "glass",
+            "none" | "mica" | "mica-alt" | "glass" => backdrop,
+            _ if mica => "mica",
+            _ => "none",
+        };
+        let dark = match theme {
+            "light" => Some(false),
+            "dark" => Some(true),
+            _ => None,
+        };
+        let _ = window_vibrancy::clear_blur(window);
+        match mode {
+            "mica" => {
+                let _ = window_vibrancy::apply_mica(window, dark);
+            }
+            "mica-alt" => {
+                if window_vibrancy::apply_tabbed(window, dark).is_err() {
+                    let _ = window_vibrancy::apply_mica(window, dark);
+                }
+            }
+            "glass" => {
+                if window_vibrancy::apply_acrylic(window, None).is_err() {
+                    let _ = window_vibrancy::apply_blur(window, None);
+                }
+            }
+            _ => {
+                let _ = window_vibrancy::clear_mica(window);
+                let _ = window_vibrancy::clear_acrylic(window);
+            }
         }
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (window, theme, mica);
+        let _ = (window, theme, backdrop, mica);
     }
 }
 
@@ -358,8 +379,9 @@ pub fn window_close(window: WebviewWindow) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn set_window_theme(window: WebviewWindow, theme: String, mica: bool) -> Result<(), String> {
-    apply_backdrop(&window, &theme, mica);
+pub fn set_window_theme(window: WebviewWindow, theme: String, mica: bool, backdrop: Option<String>) -> Result<(), String> {
+    let mode = backdrop.unwrap_or_default();
+    apply_backdrop(&window, &theme, &mode, mica);
     let target = match theme.as_str() {
         "light" => Some(tauri::Theme::Light),
         "dark" => Some(tauri::Theme::Dark),

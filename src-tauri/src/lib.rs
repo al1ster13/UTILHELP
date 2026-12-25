@@ -186,11 +186,11 @@ fn run_gui(initial: Option<CliCommand>, start_minimized: bool) {
 
             // Окно: Mica (или плотный фон), затем показать.
             if let Some(window) = app.get_webview_window("main") {
-                let (theme, mica) = {
+                let (theme, mica, backdrop) = {
                     let s = service.settings.read();
-                    (s.theme.clone(), s.mica)
+                    (s.theme.clone(), s.mica, s.backdrop.clone())
                 };
-                commands::apply_backdrop(&window, &theme, mica);
+                commands::apply_backdrop(&window, &theme, &backdrop, mica);
                 // Явно задаём иконку окна из нового PNG: панель задач не должна
                 // подхватывать старую иконку из кэша проводника.
                 if let Ok(icon) = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png")) {

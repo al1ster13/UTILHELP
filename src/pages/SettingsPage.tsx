@@ -34,8 +34,8 @@ import { api, errorText } from '../lib/api';
 import { humanizeError } from '../lib/errors';
 import { formatBytes, formatDate, formatPercent } from '../lib/format';
 import { localized, t } from '../lib/i18n';
-import { getPalette, resolveTheme, THEME_PALETTES, type ThemeAppearance } from '../lib/themes';
-import type { AppSettings, AppUpdateInfo, CatalogMeta, Lang, PathsInfo, ServerProbe, SettingsSection, Theme, ToolsStatus } from '../lib/types';
+import { getPalette, resolveBackdrop, resolveTheme, THEME_PALETTES, type ThemeAppearance } from '../lib/themes';
+import type { AppSettings, AppUpdateInfo, CatalogMeta, Lang, PathsInfo, ServerProbe, SettingsSection, Theme, ToolsStatus, WindowBackdrop } from '../lib/types';
 import { BrandMark } from '../components/BrandIcon';
 
 interface SettingsPageProps {
@@ -396,7 +396,24 @@ export function SettingsPage({
                 <div className="setting-label">{t(lang, 'settings.mica')}</div>
                 <div className="setting-hint">{t(lang, 'settings.micaHint')}</div>
               </div>
-              <div className="setting-control"><Toggle on={settings.mica} onChange={(v) => onUpdate({ mica: v })} label={t(lang, 'settings.mica')} /></div>
+              <div className="setting-control">
+                <div className="segmented" role="group" aria-label={t(lang, 'settings.mica')}>
+                  {(['none', 'mica', 'mica-alt', 'glass'] as WindowBackdrop[]).map((mode) => {
+                    const active = resolveBackdrop(settings) === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        className={active ? 'active' : ''}
+                        onClick={() => onUpdate({ backdrop: mode, mica: mode !== 'none' })}
+                        aria-pressed={active}
+                      >
+                        {t(lang, `settings.backdrop.${mode}`)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
             <div className="setting-row">

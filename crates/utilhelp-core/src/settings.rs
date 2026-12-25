@@ -52,6 +52,10 @@ pub struct AppSettings {
     /// id палитры из каталога тем; пусто — палитра по умолчанию для темы.
     pub palette: String,
     pub mica: bool,
+    /// Материал фона окна: none, mica, mica-alt (Tabbed) или glass (глубокий Acrylic).
+    /// Пустая строка в старых settings.json — наследовать флаг `mica`.
+    #[serde(default)]
+    pub backdrop: String,
     pub reduce_motion: bool,
     /// Пустой путь означает каталог по умолчанию (UHDOWNLOAD).
     pub downloads_dir: String,
@@ -98,6 +102,7 @@ impl Default for AppSettings {
             theme: default_theme(),
             palette: String::new(),
             mica: true,
+            backdrop: "mica".to_string(),
             reduce_motion: false,
             downloads_dir: String::new(),
             view_programs: default_view(),
@@ -213,6 +218,14 @@ impl AppSettings {
         {
             self.palette.clear();
         }
+        self.backdrop = self.backdrop.trim().to_ascii_lowercase();
+        if self.backdrop == "hyperglass" {
+            self.backdrop = "glass".to_string();
+        }
+        if !matches!(self.backdrop.as_str(), "none" | "mica" | "mica-alt" | "glass") {
+            self.backdrop = if self.mica { "mica".to_string() } else { "none".to_string() };
+        }
+        self.mica = self.backdrop != "none";
         for view in [&mut self.view_programs, &mut self.view_drivers, &mut self.view_library] {
             if !matches!(view.as_str(), "grid" | "list") {
                 *view = "grid".to_string();
@@ -336,6 +349,7 @@ mod tests {
         assert!(!settings.auto_install_after_download);
         assert_eq!(settings.download_engine, "builtin");
         assert_eq!(settings.server_url, "https://utilhelp.ru");
+        assert_eq!(settings.backdrop, "mica");
         let root = std::env::temp_dir().join(format!("uh-settings-test-{}", std::process::id()));
         let paths = AppPaths::for_root(&root);
         assert!(settings.effective_downloads_dir(&paths).ends_with("UHDOWNLOAD"));
@@ -388,7 +402,22 @@ mod tests {
         assert_eq!(s.theme, "dark");
         assert!(s.palette.is_empty());
         s.palette = "Midnight".into();
+        s.backdrop = "unknown-material".into();
+        s.mica = false;
         s.sanitize();
+        assert_eq!(s.backdrop, "none");
+        assert!(!s.mica);
+        s.backdrop = "Glass".into();
+        s.sanitize();
+        assert_eq!(s.backdrop, "glass");
+        assert!(s.mica);
+        s.backdrop = "HyperGlass".into();
+        s.sanitize();
+        assert_eq!(s.backdrop, "glass");
+        s.mica = false;
+        s.backdrop = String::new();
+        s.sanitize();
+        assert_eq!(s.backdrop, "none");
         assert_eq!(s.palette, "midnight");
         assert_eq!(s.scan_interval_minutes, 5);
         assert_eq!(s.catalog_ttl_hours, 168);
