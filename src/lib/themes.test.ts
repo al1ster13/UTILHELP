@@ -66,6 +66,7 @@ describe('контраст палитр WCAG AA', () => {
     expect(THEME_PALETTES.filter((palette) => palette.appearance === 'dark')).toHaveLength(20);
     expect(THEME_PALETTES.filter((palette) => palette.appearance === 'light')).toHaveLength(10);
     expect(new Set(THEME_PALETTES.map((palette) => palette.id)).size).toBe(30);
+    expect(THEME_PALETTES[0].id).toBe('obsidian');
   });
 
   it.each(THEME_PALETTES.map((palette) => [palette.id, palette] as const))(

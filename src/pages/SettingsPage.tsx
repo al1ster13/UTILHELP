@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
   Copy,
   Database,
   Download,
@@ -168,6 +169,7 @@ export function SettingsPage({
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const [advancedOpen, setAdvancedOpen] = useState(initialSection === 'advanced');
   const [themeFilter, setThemeFilter] = useState<'all' | ThemeAppearance>('all');
+  const [themesExpanded, setThemesExpanded] = useState(false);
   const [quickCommand, setQuickCommand] = useState('');
   const [probeBusy, setProbeBusy] = useState(false);
   const [probe, setProbe] = useState<ServerProbe | null>(null);
@@ -186,6 +188,15 @@ export function SettingsPage({
   );
   const darkCount = THEME_PALETTES.filter((p) => p.appearance === 'dark').length;
   const lightCount = THEME_PALETTES.filter((p) => p.appearance === 'light').length;
+  // В свёрнутом виде всегда показываем не больше 6 палитр, остальные открываются кнопкой.
+  const COLLAPSED_THEME_COUNT = 6;
+  const visibleThemes = themesExpanded ? filteredThemes : filteredThemes.slice(0, COLLAPSED_THEME_COUNT);
+  const hiddenThemesCount = filteredThemes.length - visibleThemes.length;
+
+  const changeThemeFilter = (filter: 'all' | ThemeAppearance) => {
+    setThemeFilter(filter);
+    setThemesExpanded(false);
+  };
 
   useEffect(() => {
     api.quickCommandJson().then(setQuickCommand).catch(() => setQuickCommand(''));
@@ -331,18 +342,18 @@ export function SettingsPage({
                 <div className="setting-hint">{t(lang, 'settings.themeCatalogHint')}</div>
               </div>
               <div className="chips" style={{ marginBottom: 0 }} role="group" aria-label={t(lang, 'settings.themeCatalog')}>
-                <button type="button" className={`chip ${themeFilter === 'all' ? 'active' : ''}`} onClick={() => setThemeFilter('all')} aria-pressed={themeFilter === 'all'}>
+                <button type="button" className={`chip ${themeFilter === 'all' ? 'active' : ''}`} onClick={() => changeThemeFilter('all')} aria-pressed={themeFilter === 'all'}>
                   {t(lang, 'common.all')}<span className="chip-count">{THEME_PALETTES.length}</span>
                 </button>
-                <button type="button" className={`chip ${themeFilter === 'dark' ? 'active' : ''}`} onClick={() => setThemeFilter('dark')} aria-pressed={themeFilter === 'dark'}>
+                <button type="button" className={`chip ${themeFilter === 'dark' ? 'active' : ''}`} onClick={() => changeThemeFilter('dark')} aria-pressed={themeFilter === 'dark'}>
                   <Moon size={12} aria-hidden="true" />{t(lang, 'settings.themeDark')}<span className="chip-count">{darkCount}</span>
                 </button>
-                <button type="button" className={`chip ${themeFilter === 'light' ? 'active' : ''}`} onClick={() => setThemeFilter('light')} aria-pressed={themeFilter === 'light'}>
+                <button type="button" className={`chip ${themeFilter === 'light' ? 'active' : ''}`} onClick={() => changeThemeFilter('light')} aria-pressed={themeFilter === 'light'}>
                   <Sun size={12} aria-hidden="true" />{t(lang, 'settings.themeLight')}<span className="chip-count">{lightCount}</span>
                 </button>
               </div>
-              <div className="theme-grid" role="group" aria-label={t(lang, 'settings.themeCatalog')}>
-                {filteredThemes.map((palette) => {
+              <div className="theme-grid" id="settings-theme-grid" role="group" aria-label={t(lang, 'settings.themeCatalog')}>
+                {visibleThemes.map((palette) => {
                   const active = activePaletteId === palette.id;
                   const modeLabel = t(lang, palette.appearance === 'dark' ? 'settings.themeDark' : 'settings.themeLight');
                   return (
@@ -389,6 +400,22 @@ export function SettingsPage({
                   );
                 })}
               </div>
+              {filteredThemes.length > COLLAPSED_THEME_COUNT && (
+                <div className="theme-catalog-toggle-row">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm theme-catalog-toggle"
+                    onClick={() => setThemesExpanded((prev) => !prev)}
+                    aria-expanded={themesExpanded}
+                    aria-controls="settings-theme-grid"
+                  >
+                    {themesExpanded ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+                    {themesExpanded
+                      ? t(lang, 'settings.themesHide')
+                      : t(lang, 'settings.themesShowMore', { count: hiddenThemesCount })}
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="setting-row">

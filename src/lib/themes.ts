@@ -161,6 +161,18 @@ function lightTokens(
 
 export const THEME_PALETTES: ThemePalette[] = [
   {
+    id: 'obsidian',
+    name: { ru: 'Обсидиан', en: 'Obsidian' },
+    description: { ru: 'Глубокий чёрный и монохромный серебристый акцент', en: 'Pitch-black surfaces with a monochrome silver accent' },
+    appearance: 'dark',
+    preview: { bg: '#060608', panel: '#0e0e11', card: '#16161a', accent: '#e4e4e7', text: '#fafafa', muted: '#9c9ca8' },
+    tokens: darkTokens(
+      '#e4e4e7', '#f4f4f5', 'rgba(228, 228, 231, 0.12)', 'rgba(228, 228, 231, 0.42)', '#111113',
+      '#060608', 'rgba(6, 6, 8, 0.88)', '#0e0e11', 'rgba(14, 14, 17, 0.82)', '#16161a', '#1e1e24', '#26262e',
+      'rgba(255, 255, 255, 0.08)', 'rgba(255, 255, 255, 0.16)', '#fafafa', '#b4b4be', '#9c9ca8', '#70707a',
+    ),
+  },
+  {
     id: 'graphite',
     name: { ru: 'Графит', en: 'Graphite' },
     description: { ru: 'Фирменный тёмный графит с оранжевым rustyfiles', en: 'Signature graphite with rustyfiles orange' },
@@ -268,18 +280,6 @@ export const THEME_PALETTES: ThemePalette[] = [
       '#ff85b3', '#ff9cc4', 'rgba(255, 133, 179, 0.12)', 'rgba(255, 133, 179, 0.42)', '#260614',
       '#130e11', 'rgba(19, 14, 17, 0.86)', '#1d151a', 'rgba(29, 21, 26, 0.8)', '#291d24', '#30222b', '#352730',
       'rgba(255, 190, 220, 0.09)', 'rgba(255, 190, 220, 0.18)', '#fdf2f6', '#c4aab5', '#ab96a0', '#7c6b73',
-    ),
-  },
-  {
-    id: 'obsidian',
-    name: { ru: 'Обсидиан', en: 'Obsidian' },
-    description: { ru: 'Глубокий чёрный и монохромный серебристый акцент', en: 'Pitch-black surfaces with a monochrome silver accent' },
-    appearance: 'dark',
-    preview: { bg: '#060608', panel: '#0e0e11', card: '#16161a', accent: '#e4e4e7', text: '#fafafa', muted: '#9c9ca8' },
-    tokens: darkTokens(
-      '#e4e4e7', '#f4f4f5', 'rgba(228, 228, 231, 0.12)', 'rgba(228, 228, 231, 0.42)', '#111113',
-      '#060608', 'rgba(6, 6, 8, 0.88)', '#0e0e11', 'rgba(14, 14, 17, 0.82)', '#16161a', '#1e1e24', '#26262e',
-      'rgba(255, 255, 255, 0.08)', 'rgba(255, 255, 255, 0.16)', '#fafafa', '#b4b4be', '#9c9ca8', '#70707a',
     ),
   },
   {

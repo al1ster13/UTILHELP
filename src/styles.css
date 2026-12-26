@@ -747,6 +747,8 @@ html[data-mica='true'] .toast { background: var(--panel-translucent); backdrop-f
 .settings-section-desc { font-size: 12px; color: var(--text-3); margin: 0 0 10px 39px; }
 .theme-catalog-row { gap: 11px; }
 .theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; width: 100%; }
+.theme-catalog-toggle-row { display: flex; justify-content: center; width: 100%; margin-top: 2px; }
+.theme-catalog-toggle { gap: 6px; width: 100%; justify-content: center; }
 .theme-card { display: flex; flex-direction: column; gap: 6px; padding: 9px; border-radius: 16px; background: var(--card-2); border: 1px solid transparent; text-align: left; transition: transform 0.16s var(--ease), border-color 0.16s ease; min-width: 0; }
 .theme-card:hover { transform: translateY(-2px); border-color: var(--border-strong); }
 .theme-card.active { border-color: var(--accent); }

@@ -328,6 +328,8 @@ const dict: Record<string, Entry> = {
   'settings.themeCatalogHint': ['30 готовых палитр: 20 тёмных и 10 светлых. Выбор применяется сразу и сохраняется в настройках.', '30 ready-made palettes: 20 dark and 10 light. Selection applies instantly and is saved.'],
   'settings.themeDark': ['Тёмная', 'Dark'],
   'settings.themeLight': ['Светлая', 'Light'],
+  'settings.themesShowMore': ['Показать ещё ({count})', 'Show more ({count})'],
+  'settings.themesHide': ['Скрыть остальные', 'Hide extra themes'],
   'settings.themeSystem': ['Как в системе', 'System'],
   'settings.mica': ['Фон окна', 'Window backdrop'],
   'settings.micaHint': ['Полупрозрачный фон Windows 11: Mica, Mica Alt (Tabbed) или глубокое Стекло (Acrylic).', 'Translucent Windows 11 backdrop: Mica, Mica Alt (Tabbed) or deep Glass (Acrylic).'],
