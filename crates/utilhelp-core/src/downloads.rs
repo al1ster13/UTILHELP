@@ -776,6 +776,52 @@ impl DownloadManager {
             .unwrap_or("download")
             .to_string();
         let path_string = done.final_path.to_string_lossy().to_string();
+
+        // Mark of the Web и запись метаданных в downloads.json выполняем ДО публикации
+        // состояния "completed", чтобы UI и вызывающие задачи видели уже записанную библиотеку.
+        let request = job.request.clone();
+        let final_path = done.final_path.clone();
+        let actual_sha256 = done.actual_sha256.clone();
+        let size = done.size;
+        let bus = self.bus.clone();
+        let meta_filename = filename.clone();
+        let blocking = tokio::task::spawn_blocking(move || {
+            mark_of_the_web(&final_path);
+            let meta = meta_for_download(
+                &meta_filename,
+                request.item_id.as_deref(),
+                &request.name,
+                request.version.as_deref(),
+                request.source.as_deref(),
+                Some(&actual_sha256),
+                size,
+            );
+            let meta_result = library::record_download(&request.target_dir, &meta);
+            let listing = list_library(&request.target_dir);
+            (meta_result, listing)
+        })
+        .await;
+
+        match blocking {
+            Ok((meta_result, listing)) => {
+                if let Err(err) = meta_result {
+                    bus.emit(AppEvent::Toast {
+                        level: "warning".to_string(),
+                        title: "Библиотека".to_string(),
+                        message: format!("Файл скачан, но метаданные не сохранены: {err}"),
+                    });
+                }
+                bus.emit(AppEvent::LibraryChanged { listing });
+            }
+            Err(err) => {
+                bus.emit(AppEvent::Toast {
+                    level: "error".to_string(),
+                    title: "Библиотека".to_string(),
+                    message: format!("Не удалось завершить обработку загрузки: {err}"),
+                });
+            }
+        }
+
         let view = self.set_view(job, false, |v| {
             v.state = "completed".to_string();
             v.received = done.size;
@@ -788,60 +834,23 @@ impl DownloadManager {
         });
         self.bus.emit(AppEvent::DownloadState { job: view });
 
-        // Mark of the Web, запись в downloads.json, листинг и запуск установщика — блокирующие
-        // операции с диском/процессом; уводим их с async-воркера в spawn_blocking.
-        let request = job.request.clone();
-        let final_path = done.final_path.clone();
-        let actual_sha256 = done.actual_sha256.clone();
-        let size = done.size;
-        let auto_install = !job.cancel.is_cancelled() && should_auto_install(&request, &filename);
-        let bus = self.bus.clone();
-        let blocking = tokio::task::spawn_blocking(move || {
-            mark_of_the_web(&final_path);
-            let meta = meta_for_download(
-                &filename,
-                request.item_id.as_deref(),
-                &request.name,
-                request.version.as_deref(),
-                request.source.as_deref(),
-                Some(&actual_sha256),
-                size,
-            );
-            let meta_result = library::record_download(&request.target_dir, &meta);
-            let listing = list_library(&request.target_dir);
-            let launch_result = if auto_install {
-                Some(library::launch_file(&final_path))
-            } else {
-                None
-            };
-            (meta_result, listing, launch_result)
-        })
-        .await;
-
-        match blocking {
-            Ok((meta_result, listing, launch_result)) => {
-                if let Err(err) = meta_result {
-                    bus.emit(AppEvent::Toast {
-                        level: "warning".to_string(),
-                        title: "Библиотека".to_string(),
-                        message: format!("Файл скачан, но метаданные не сохранены: {err}"),
-                    });
-                }
-                bus.emit(AppEvent::LibraryChanged { listing });
-                if let Some(Err(err)) = launch_result {
-                    bus.emit(AppEvent::Toast {
-                        level: "error".to_string(),
-                        title: "Установка".to_string(),
-                        message: format!("Не удалось запустить установщик: {err}"),
-                    });
-                }
-            }
-            Err(err) => {
-                bus.emit(AppEvent::Toast {
+        // Автоустановка — только если задание не отменено на момент самого запуска.
+        let auto_install = !job.cancel.is_cancelled() && should_auto_install(&job.request, &filename);
+        if auto_install {
+            let final_path = done.final_path.clone();
+            let launch_result = tokio::task::spawn_blocking(move || library::launch_file(&final_path)).await;
+            match launch_result {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) => bus.emit(AppEvent::Toast {
                     level: "error".to_string(),
-                    title: "Библиотека".to_string(),
-                    message: format!("Не удалось завершить обработку загрузки: {err}"),
-                });
+                    title: "Установка".to_string(),
+                    message: format!("Не удалось запустить установщик: {err}"),
+                }),
+                Err(err) => bus.emit(AppEvent::Toast {
+                    level: "error".to_string(),
+                    title: "Установка".to_string(),
+                    message: format!("Ошибка задачи запуска установщика: {err}"),
+                }),
             }
         }
     }
