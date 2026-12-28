@@ -1,24 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import {
   ArrowUpCircle,
   Check,
   CheckCircle2,
   Download,
+  Info,
   Loader2,
   Package,
   RefreshCw,
   ScanSearch,
+  Square,
   TriangleAlert,
 } from 'lucide-react';
 import { DriverUpdateItemRow } from '../components/DriverUpdateItemRow';
 import {
+  driverSummaryState,
   formatDriverWarning,
   isAllSelected,
   isItemChecked,
   isItemSelectable,
   jobStats,
   mergeItemWithJob,
-  pruneSelection,
+  type DriverJobStats,
+  nextSelectionAfterJob,
   reportCounts,
   selectableItems,
   toggleSelectAll,
@@ -42,7 +47,24 @@ interface DriverUpdaterPageProps {
   onScan: () => void;
   onInstall: (ids: string[]) => void;
   onOpenCatalog: () => void;
+  /** Переход в «Библиотеку» для скачанных без автозапуска файлов (опционально). */
+  onOpenLibrary?: () => void;
   subTabs: ReactNode;
+}
+
+/** Прямой вызов команды ядра без зависимости от порядка обновления api.ts. */
+async function requestCancelDriverJob(): Promise<boolean> {
+  return invoke<boolean>('cancel_driver_update');
+}
+
+/** Итог пакета без пустых нулевых категорий: показываем только те группы, которые встретились. */
+function jobSummaryText(lang: Lang, stats: DriverJobStats): string {
+  const parts: string[] = [t(lang, 'drivers.summaryInstalledPart', { count: stats.installed })];
+  if (stats.launched > 0) parts.push(t(lang, 'drivers.summaryLaunchedPart', { count: stats.launched }));
+  if (stats.manual > 0) parts.push(t(lang, 'drivers.summaryManualPart', { count: stats.manual }));
+  if (stats.cancelled > 0) parts.push(t(lang, 'drivers.summaryCancelledPart', { count: stats.cancelled }));
+  parts.push(t(lang, 'drivers.summaryErrorsPart', { count: stats.errors }));
+  return parts.join(' · ');
 }
 
 const SCAN_STEPS = ['devices', 'windows_update', 'catalog'] as const;
@@ -80,16 +102,17 @@ export function DriverUpdaterPage({
   onScan,
   onInstall,
   onOpenCatalog,
+  onOpenLibrary,
   subTabs,
 }: DriverUpdaterPageProps) {
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [cancelling, setCancelling] = useState(false);
   const prevScannedAt = useRef(report.scanned_at);
   const prevJob = useRef<{ id: string; running: boolean } | null>(null);
 
-  // Синхронизация выбора: новый отчёт сбрасывает выбор; старт нового job оставляет
-  // отмеченными только его пункты; во время job выбор сохраняется; после завершения
-  // все пункты job остаются отмеченными (успешные — заблокированы, ошибки можно снять
-  // или повторить).
+  // Синхронизация выбора: старт нового job оставляет его пункты; после завершения
+  // отмеченными остаются только ошибки (их можно повторить). Во время работы job
+  // выбор пользователя не перезаписывается.
   useEffect(() => {
     const reportChanged = prevScannedAt.current !== report.scanned_at;
     prevScannedAt.current = report.scanned_at;
@@ -97,23 +120,12 @@ export function DriverUpdaterPage({
     const prev = prevJob.current;
     prevJob.current = currentJob;
 
-    setSelected((current) => {
-      const allJobIds = () => new Set(job?.items.map((item) => item.id) ?? []);
-      if (reportChanged) {
-        return job && !job.running ? allJobIds() : new Set();
-      }
-      if (job) {
-        if (job.running) {
-          const startedNew = !prev || prev.id !== job.id;
-          return startedNew ? allJobIds() : current;
-        }
-        const justFinished = !!prev && prev.id === job.id && prev.running && !job.running;
-        const newJob = !prev || prev.id !== job.id;
-        if (justFinished || newJob) return allJobIds();
-      }
-      return pruneSelection(current, report, job);
-    });
+    setSelected((current) => nextSelectionAfterJob(current, prev, job, report, reportChanged));
   }, [job, report]);
+
+  useEffect(() => {
+    if (!job?.running) setCancelling(false);
+  }, [job?.running]);
 
   const mergedItems = useMemo(
     () => report.items.map((item) => mergeItemWithJob(item, job)),
@@ -124,10 +136,8 @@ export function DriverUpdaterPage({
     () => selectable.filter((item) => selected.has(item.id)).map((item) => item.id),
     [selectable, selected],
   );
-  const checkedCount = useMemo(
-    () => mergedItems.filter((item) => isItemChecked(item, job, selected)).length,
-    [mergedItems, job, selected],
-  );
+  // «Выбрано» в шапке, тулбаре и кнопке «Установить выбранные» — одно и то же число.
+  const selectedCount = selectedIds.length;
   const allSelected = useMemo(() => isAllSelected(selected, report, job), [selected, report, job]);
   const stats = useMemo(() => jobStats(job), [job]);
   const counts = useMemo(() => reportCounts(report), [report]);
@@ -136,10 +146,10 @@ export function DriverUpdaterPage({
   const jobFinished = !!job && !job.running;
   const hasReport = report.scanned_at.trim().length > 0;
   const warnings = report.warnings ?? [];
-  const scanFailed = !scanning && (!!scanError || (!hasReport && warnings.length > 0));
+  const summaryState = driverSummaryState({ report, scanning, scanError });
+  const scanFailed = summaryState === 'error';
   const staleScanError = !scanning && !!scanError;
   const humanScanError = scanError ? humanizeError(lang, scanError) : null;
-  const selectedCount = selectedIds.length;
   const canSelect = !scanning && !jobRunning && selectable.length > 0;
   const scanDisabled = scanning || jobRunning;
 
@@ -153,6 +163,12 @@ export function DriverUpdaterPage({
   const toggleAll = useCallback(() => {
     setSelected((current) => toggleSelectAll(current, report, job));
   }, [report, job]);
+
+  const cancelJob = useCallback(() => {
+    if (cancelling || !jobRunning) return;
+    setCancelling(true);
+    void requestCancelDriverJob().catch(() => setCancelling(false));
+  }, [cancelling, jobRunning]);
 
   const installSelected = useCallback(() => {
     if (scanning || jobRunning || selectedIds.length === 0) return;
@@ -249,7 +265,49 @@ export function DriverUpdaterPage({
         </div>
       </section>
     );
-  } else if (counts.total > 0) {
+  } else if (summaryState === 'partial') {
+    statusCard = (
+      <section
+        className="driver-status-card is-found"
+        style={{ borderColor: 'color-mix(in srgb, var(--warning) 32%, transparent)' }}
+        role="status"
+        aria-live="polite"
+      >
+        <span
+          className="driver-status-icon"
+          style={{ background: 'var(--warning-soft)', color: 'var(--warning)' }}
+          aria-hidden="true"
+        >
+          <TriangleAlert size={22} />
+        </span>
+        <div className="driver-status-body">
+          <h2 className="driver-status-title">{t(lang, 'drivers.partialTitle')}</h2>
+          <p className="driver-status-text">{t(lang, 'drivers.partialText')}</p>
+          <div className="driver-facts">
+            <span className="driver-fact">{t(lang, 'drivers.idleFactInstalled', { count: installedDriversCount })}</span>
+            <span className="driver-fact">{t(lang, 'drivers.lastScan', { time: formatDate(report.scanned_at, lang) })}</span>
+          </div>
+          <div className="driver-warnings" role="status">
+            <div className="driver-warnings-title">
+              <TriangleAlert size={14} aria-hidden="true" />
+              {t(lang, 'drivers.warningsTitle')}
+            </div>
+            <WarningsList lang={lang} warnings={warnings} />
+          </div>
+        </div>
+        <div className="driver-status-actions">
+          <button type="button" className="btn btn-secondary" onClick={onScan} disabled={scanDisabled}>
+            <ScanSearch size={15} aria-hidden="true" />
+            {t(lang, 'drivers.rescan')}
+          </button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenCatalog}>
+            <Package size={15} aria-hidden="true" />
+            {t(lang, 'drivers.openCatalog')}
+          </button>
+        </div>
+      </section>
+    );
+  } else if (summaryState === 'found' || summaryState === 'items_with_warnings') {
     statusCard = (
       <section className="driver-status-card is-found" aria-live="polite">
         <span className="driver-status-icon" aria-hidden="true">
@@ -257,15 +315,29 @@ export function DriverUpdaterPage({
         </span>
         <div className="driver-status-body">
           <h2 className="driver-status-title">{t(lang, 'drivers.foundTitle', { count: counts.total })}</h2>
-          <p className="driver-status-text">{t(lang, 'drivers.foundText')}</p>
+          <p className="driver-status-text">
+            {summaryState === 'items_with_warnings' ? t(lang, 'drivers.partialText') : t(lang, 'drivers.foundText')}
+          </p>
           <div className="driver-facts">
-            <span className="driver-fact">{t(lang, 'drivers.missingCount', { count: counts.missing })}</span>
-            <span className="driver-fact">{t(lang, 'drivers.outdatedCount', { count: counts.outdated })}</span>
+            {(() => {
+              const wuaCount = report.items.filter((item) => item.source === 'windows_update').length;
+              const catalogCount = report.items.length - wuaCount;
+              return (
+                <>
+                  {catalogCount > 0 && (
+                    <span className="driver-fact">{t(lang, 'drivers.catalogUpdatesCount', { count: catalogCount })}</span>
+                  )}
+                  {wuaCount > 0 && (
+                    <span className="driver-fact">{t(lang, 'drivers.wuUpdatesCount', { count: wuaCount })}</span>
+                  )}
+                </>
+              );
+            })()}
             <span className="driver-fact">{t(lang, 'drivers.idleFactInstalled', { count: installedDriversCount })}</span>
             <span className="driver-fact">{t(lang, 'drivers.lastScan', { time: formatDate(report.scanned_at, lang) })}</span>
           </div>
           {warnings.length > 0 && (
-            <div className="driver-warnings" role="status" aria-live="polite">
+            <div className="driver-warnings" role="status">
               <div className="driver-warnings-title">
                 <TriangleAlert size={14} aria-hidden="true" />
                 {t(lang, 'drivers.warningsTitle')}
@@ -289,15 +361,6 @@ export function DriverUpdaterPage({
             <span className="driver-fact">{t(lang, 'drivers.idleFactInstalled', { count: installedDriversCount })}</span>
             <span className="driver-fact">{t(lang, 'drivers.lastScan', { time: formatDate(report.scanned_at, lang) })}</span>
           </div>
-          {warnings.length > 0 && (
-            <div className="driver-warnings" role="status" aria-live="polite">
-              <div className="driver-warnings-title">
-                <TriangleAlert size={14} aria-hidden="true" />
-                {t(lang, 'drivers.warningsTitle')}
-              </div>
-              <WarningsList lang={lang} warnings={warnings} />
-            </div>
-          )}
         </div>
         <div className="driver-status-actions">
           <button type="button" className="btn btn-secondary" onClick={onOpenCatalog}>
@@ -317,6 +380,7 @@ export function DriverUpdaterPage({
     <div className="page drivers-page">
       {subTabs}
 
+      <div id="drivers-panel-updater" role="tabpanel" aria-labelledby="drivers-tab-updater">
       <div className="page-header">
         <div>
           <h1 className="page-title">{t(lang, 'drivers.title')}</h1>
@@ -347,7 +411,7 @@ export function DriverUpdaterPage({
             </div>
             <div className="driver-list-tools">
               <span className="driver-selected-count" role="status" aria-live="polite">
-                {t(lang, 'drivers.selectedCount', { selected: checkedCount, total: mergedItems.length })}
+                {t(lang, 'drivers.selectedCount', { selected: selectedCount, total: mergedItems.length })}
               </span>
               <button type="button" className="btn btn-secondary btn-sm" onClick={toggleAll} disabled={!canSelect}>
                 {allSelected ? t(lang, 'drivers.deselectAll') : t(lang, 'drivers.selectAll')}
@@ -393,10 +457,20 @@ export function DriverUpdaterPage({
                   <div className="progress-bar" style={{ width: `${stats.percent}%` }} />
                 </div>
                 <span className="driver-action-percent">{stats.percent}%</span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={cancelJob}
+                  disabled={cancelling}
+                  title={t(lang, 'drivers.cancelJobHint')}
+                >
+                  {cancelling ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <Square size={13} aria-hidden="true" />}
+                  {cancelling ? t(lang, 'drivers.cancelling') : t(lang, 'drivers.cancelJob')}
+                </button>
               </div>
               <div className="driver-action-warning">
                 <TriangleAlert size={14} aria-hidden="true" />
-                <span>{t(lang, 'drivers.actionBarWarning')}</span>
+                <span>{cancelling ? t(lang, 'drivers.cancelJobHint') : t(lang, 'drivers.actionBarWarning')}</span>
               </div>
             </div>
           ) : jobFinished && job ? (
@@ -405,18 +479,12 @@ export function DriverUpdaterPage({
                 <div className="driver-action-summary is-done" role="status" aria-live="polite">
                   {stats.errors > 0 ? (
                     <TriangleAlert size={15} aria-hidden="true" />
-                  ) : (
+                  ) : stats.installed > 0 ? (
                     <CheckCircle2 size={15} aria-hidden="true" />
+                  ) : (
+                    <Info size={15} aria-hidden="true" />
                   )}
-                  <span>
-                    {stats.launched > 0
-                      ? t(lang, 'drivers.jobDoneLaunched', {
-                          installed: stats.installed,
-                          launched: stats.launched,
-                          errors: stats.errors,
-                        })
-                      : t(lang, 'drivers.jobDone', { installed: stats.installed, errors: stats.errors })}
-                  </span>
+                  <span>{jobSummaryText(lang, stats)}</span>
                 </div>
                 {stats.needsReboot > 0 && (
                   <div className="driver-action-warning is-reboot" role="status">
@@ -433,6 +501,12 @@ export function DriverUpdaterPage({
                 {selectedCount > 0 && <div className="driver-action-hint">{t(lang, 'drivers.adminHint')}</div>}
               </div>
               <div className="driver-action-buttons">
+                {stats.manual > 0 && onOpenLibrary && (
+                  <button type="button" className="btn btn-secondary" onClick={onOpenLibrary}>
+                    <Package size={15} aria-hidden="true" />
+                    {t(lang, 'drivers.openLibrary')}
+                  </button>
+                )}
                 {selectedCount > 0 && (
                   <button type="button" className="btn btn-primary" onClick={installSelected} disabled={scanDisabled}>
                     <Download size={15} aria-hidden="true" />
@@ -458,8 +532,8 @@ export function DriverUpdaterPage({
             <>
               <div className="driver-action-main">
                 <div className="driver-action-summary" role="status" aria-live="polite">
-                  {checkedCount > 0
-                    ? t(lang, 'drivers.selectedCount', { selected: checkedCount, total: mergedItems.length })
+                  {selectedCount > 0
+                    ? t(lang, 'drivers.selectedCount', { selected: selectedCount, total: mergedItems.length })
                     : t(lang, 'drivers.actionBarIdle')}
                 </div>
                 <div className="driver-action-hint">{t(lang, 'drivers.adminHint')}</div>
@@ -481,6 +555,7 @@ export function DriverUpdaterPage({
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }

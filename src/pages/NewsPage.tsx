@@ -191,7 +191,7 @@ export function NewsPage({ lang, feed, tags, refreshing, targetId, onRefresh }: 
 
           <div className="filter-summary">
             <span className="filter-count" role="status" aria-live="polite">
-              {t(lang, 'catalog.showing', { shown: filtered.length, total: feed.items.length })}
+              {t(lang, 'catalog.showing', { shown: visible.length, total: filtered.length })}
             </span>
           </div>
 

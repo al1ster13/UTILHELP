@@ -1,0 +1,222 @@
+/* Панель трея: компактное окно без рамки с прозрачным полем под тень и скругления.
+   Все классы с префиксом tray-panel- — чтобы не пересекаться с панелью загрузок (.tray-*) в styles.css. */
+html.tray-panel-window,
+html.tray-panel-window body,
+html.tray-panel-window #root {
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+}
+
+.tray-panel-shell {
+  width: 100vw;
+  height: 100vh;
+  padding: 8px;
+  box-sizing: border-box;
+  background: transparent;
+  user-select: none;
+}
+
+.tray-panel-card {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.tray-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.tray-panel-logo {
+  flex: 0 0 auto;
+  display: block;
+  border-radius: var(--radius-xs);
+}
+
+.tray-panel-head-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.tray-panel-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tray-panel-name {
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  color: var(--text);
+}
+
+.tray-panel-version {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-2);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 7px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tray-panel-status {
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tray-panel-status--available {
+  color: var(--success);
+}
+
+.tray-panel-status--busy {
+  color: var(--text-2);
+}
+
+.tray-panel-status--error {
+  color: var(--danger);
+}
+
+.tray-panel-section {
+  padding: 6px 8px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tray-panel-section--quit {
+  margin-top: auto;
+}
+
+.tray-panel-open-btn {
+  width: 100%;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: var(--radius-xs);
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  transition: background-color 0.14s var(--ease);
+}
+
+.tray-panel-open-btn:hover {
+  background: var(--accent-strong);
+}
+
+.tray-panel-row {
+  width: 100%;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  border-radius: var(--radius-xs);
+  font-size: 13px;
+  color: var(--text);
+  text-align: left;
+  transition: background-color 0.12s var(--ease), color 0.12s var(--ease);
+}
+
+.tray-panel-row:hover:not(:disabled) {
+  background: var(--card-hover);
+}
+
+.tray-panel-row:disabled {
+  opacity: 0.75;
+  cursor: default;
+}
+
+.tray-panel-open-btn:focus-visible,
+.tray-panel-row:focus-visible {
+  outline: 2px solid var(--accent-border);
+  outline-offset: -2px;
+}
+
+.tray-panel-row-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-2);
+}
+
+.tray-panel-row:hover:not(:disabled) .tray-panel-row-icon {
+  color: var(--text);
+}
+
+.tray-panel-autostart .tray-panel-switch {
+  margin-left: auto;
+}
+
+.tray-panel-switch {
+  flex: 0 0 auto;
+  position: relative;
+  width: 30px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--card-2);
+  border: 1px solid var(--border-strong);
+  transition: background-color 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+
+.tray-panel-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--text-2);
+  transition: transform 0.15s var(--ease), background-color 0.15s var(--ease);
+}
+
+.tray-panel-autostart[aria-checked='true'] .tray-panel-switch {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.tray-panel-autostart[aria-checked='true'] .tray-panel-switch-thumb {
+  background: var(--accent-text);
+  transform: translateX(12px);
+}
+
+.tray-panel-quit:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.tray-panel-quit:hover .tray-panel-row-icon {
+  color: var(--danger);
+}
+
+@keyframes tray-panel-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.tray-panel-spin {
+  animation: tray-panel-spin 0.9s linear infinite;
+}

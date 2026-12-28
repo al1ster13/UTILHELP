@@ -202,6 +202,11 @@ export const CatalogPage = memo(function CatalogPage({ kind, items, lang, view, 
   return (
     <div className="page">
       {subTabs}
+      <div
+        id={kind === 'driver' && subTabs ? 'drivers-panel-catalog' : undefined}
+        role={kind === 'driver' && subTabs ? 'tabpanel' : undefined}
+        aria-labelledby={kind === 'driver' && subTabs ? 'drivers-tab-catalog' : undefined}
+      >
       <div className="page-header">
         <div>
           <h1 className="page-title">{title}</h1>
@@ -466,6 +471,7 @@ export const CatalogPage = memo(function CatalogPage({ kind, items, lang, view, 
           )}
         </>
       )}
+      </div>
     </div>
   );
 });

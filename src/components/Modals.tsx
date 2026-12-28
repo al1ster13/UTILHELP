@@ -74,7 +74,8 @@ export function UpdateModal({ info, lang, progress, downloadedPath, busy, onDown
   };
 
   const dialogRef = useDialogFocus<HTMLDivElement>(true, {
-    initialFocus: () => closeRef.current,
+    // Во время busy кнопка закрытия disabled — фокус уходит на сам контейнер диалога (он tabIndex={-1}).
+    initialFocus: () => (busy ? null : closeRef.current),
     onEscape: requestClose,
   });
 
@@ -97,9 +98,9 @@ export function UpdateModal({ info, lang, progress, downloadedPath, busy, onDown
           <button
             ref={closeRef}
             type="button"
-            className={`icon-btn ${busy ? 'is-disabled' : ''}`}
+            className="icon-btn"
             onClick={requestClose}
-            aria-disabled={busy}
+            disabled={busy}
             aria-label={t(lang, 'common.close')}
           >
             <X size={16} />

@@ -6,6 +6,7 @@ import {
   Check,
   CheckCircle2,
   Cpu,
+  FolderOpen,
   HardDrive,
   Info,
   Keyboard,
@@ -56,7 +57,8 @@ function stateTone(state: string): string {
   if (state === 'error') return 'error';
   if (state === 'installed') return 'is-success';
   if (state === 'reboot_required') return 'is-reboot';
-  if (state === 'launched') return 'is-launched';
+  // manual_required и launched используют спокойный синий тон «скачано / открыто», cancelled — нейтральный.
+  if (state === 'launched' || state === 'manual_required') return 'is-launched';
   return 'is-active';
 }
 
@@ -66,6 +68,7 @@ function StateIcon({ state }: { state: string }) {
   }
   if (state === 'downloaded') return <Check size={14} aria-hidden="true" />;
   if (state === 'installed') return <CheckCircle2 size={14} aria-hidden="true" />;
+  if (state === 'manual_required') return <FolderOpen size={14} aria-hidden="true" />;
   if (state === 'reboot_required' || state === 'error') return <TriangleAlert size={14} aria-hidden="true" />;
   return <Info size={14} aria-hidden="true" />;
 }
@@ -83,13 +86,16 @@ export const DriverUpdateItemRow = memo(function DriverUpdateItemRow({
   const hasJobState = state !== 'available';
   const group = driverClassGroup(item);
   const Icon = GROUP_ICONS[group] ?? Package;
+  const isWua = item.source === 'windows_update';
   const kindKey = item.kind === 'missing' ? 'drivers.kindMissing' : 'drivers.kindOutdated';
-  const sourceKey = item.source === 'windows_update' ? 'drivers.sourceWindowsUpdate' : 'drivers.sourceCatalog';
+  const badgeLabel = isWua ? t(lang, 'drivers.wuBadge') : t(lang, kindKey);
+  const badgeClass = isWua ? 'badge-update' : item.kind === 'missing' ? 'badge-warn' : 'badge-update';
+  const sourceKey = isWua ? 'drivers.sourceWindowsUpdate' : 'drivers.sourceCatalog';
 
   const installedVersion = versionLabel(item.installed_version);
   const availableVersion = versionLabel(item.version);
   let versionText = '';
-  if (item.kind === 'outdated' && installedVersion && availableVersion) {
+  if ((item.kind === 'outdated' || isWua) && installedVersion && availableVersion) {
     versionText = `${t(lang, 'drivers.installedVersion', { version: installedVersion })} → ${t(lang, 'drivers.availableVersion', { version: availableVersion })}`;
   } else if (availableVersion) {
     versionText = t(lang, 'drivers.availableVersion', { version: availableVersion });
@@ -109,7 +115,14 @@ export const DriverUpdateItemRow = memo(function DriverUpdateItemRow({
     : 0;
   const stateKey = `drivers.state.${state}`;
   const stateLabelRaw = t(lang, stateKey);
-  const stateLabel = stateLabelRaw === stateKey ? state : stateLabelRaw;
+  const stateLabel =
+    state === 'manual_required'
+      ? t(lang, 'drivers.manualRequired')
+      : state === 'cancelled'
+        ? t(lang, 'drivers.itemCancelled')
+        : stateLabelRaw === stateKey
+          ? state
+          : stateLabelRaw;
   const humanError = hasJobState && state === 'error' ? humanizeError(lang, item.error) : null;
 
   return (
@@ -137,8 +150,8 @@ export const DriverUpdateItemRow = memo(function DriverUpdateItemRow({
         <div className="driver-item-top">
           <div className="driver-item-title">{item.name}</div>
           <div className="driver-item-badges">
-            <span className={`badge ${item.kind === 'missing' ? 'badge-warn' : 'badge-update'}`}>
-              {t(lang, kindKey)}
+            <span className={`badge ${badgeClass}`}>
+              {badgeLabel}
             </span>
             <span className="badge badge-source">{t(lang, sourceKey)}</span>
           </div>
@@ -167,7 +180,7 @@ export const DriverUpdateItemRow = memo(function DriverUpdateItemRow({
               {state !== 'error' && <span className="driver-state-percent">{progress}%</span>}
             </div>
 
-            {state !== 'error' && (
+            {state !== 'error' && state !== 'cancelled' && (
               <div
                 className="progress driver-state-progress"
                 role="progressbar"
@@ -181,6 +194,18 @@ export const DriverUpdateItemRow = memo(function DriverUpdateItemRow({
             )}
 
             {state === 'launched' && <div className="driver-state-hint">{t(lang, 'drivers.launchedHint')}</div>}
+
+            {state === 'manual_required' && (
+              <>
+                <div className="driver-state-hint">{t(lang, 'drivers.manualRequiredHint')}</div>
+                {item.error && (
+                  <details className="driver-error-details">
+                    <summary>{t(lang, 'common.details')}</summary>
+                    <div>{item.error}</div>
+                  </details>
+                )}
+              </>
+            )}
 
             {state === 'error' && humanError && (
               <>

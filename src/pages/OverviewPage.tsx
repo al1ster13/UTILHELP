@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react';
 import {
   ArrowUpCircle,
   CheckCircle2,
@@ -19,7 +20,7 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { formatBytes, formatDate, formatNewsDate, timeAgo, versionLabel } from '../lib/format';
-import { actionableWuaItems, successfulCatalogItemIds } from '../lib/driverUpdater';
+import { actionableCatalogDriverUpdates, actionableWuaItems } from '../lib/driverUpdater';
 import { humanizeError } from '../lib/errors';
 import { localized, t } from '../lib/i18n';
 import { manualDownloadUrl } from '../lib/manualDownload';
@@ -58,7 +59,7 @@ interface OverviewProps {
   onShowUpdate: () => void;
 }
 
-export function OverviewPage({
+export const OverviewPage = memo(function OverviewPage({
   lang,
   appVersion,
   scan,
@@ -89,19 +90,27 @@ export function OverviewPage({
   onOpenDriverUpdater,
   onShowUpdate,
 }: OverviewProps) {
-  const installedPrograms = programs.filter((p) => p.installed.installed).length;
-  const installedDrivers = drivers.filter((d) => d.installed.installed).length;
-  const doneCatalogIds = successfulCatalogItemIds(driverUpdater.job);
-  const updates = [...programs, ...drivers].filter(
-    (i) => i.update_available && !(i.kind === 'driver' && doneCatalogIds.has(i.id)),
+  const installedPrograms = useMemo(() => programs.filter((p) => p.installed.installed).length, [programs]);
+  const installedDrivers = useMemo(() => drivers.filter((d) => d.installed.installed).length, [drivers]);
+  // Общий с бейджем и центром драйверов набор каталожных обновлений: без ручных загрузок AMD и уже установленных.
+  const driverUpdates = useMemo(
+    () => actionableCatalogDriverUpdates(drivers, driverUpdater),
+    [drivers, driverUpdater],
   );
-  const wuaUpdates = actionableWuaItems(driverUpdater);
-  const displayRows = [
-    ...updates.map((item) => ({ key: `catalog:${item.id}`, kind: 'catalog' as const, item })),
-    ...wuaUpdates.map((item) => ({ key: item.id, kind: 'wua' as const, item })),
-  ];
+  const programUpdates = useMemo(() => programs.filter((p) => p.update_available), [programs]);
+  const wuaUpdates = useMemo(() => actionableWuaItems(driverUpdater), [driverUpdater]);
+  const displayRows = useMemo(
+    () => [
+      ...[...programUpdates, ...driverUpdates].map((item) => ({ key: `catalog:${item.id}`, kind: 'catalog' as const, item })),
+      ...wuaUpdates.map((item) => ({ key: item.id, kind: 'wua' as const, item })),
+    ],
+    [programUpdates, driverUpdates, wuaUpdates],
+  );
   const totalUpdates = displayRows.length;
-  const recommendedItems = [...drivers.filter((d) => d.recommended), ...programs.filter((p) => p.featured && !p.installed.installed)].slice(0, 4);
+  const recommendedItems = useMemo(
+    () => [...drivers.filter((d) => d.recommended), ...programs.filter((p) => p.featured && !p.installed.installed)].slice(0, 4),
+    [drivers, programs],
+  );
   const scanned = !!scan.scanned_at || !!driverUpdater.report.scanned_at;
   // Имя пользователя Windows (USERNAME), а не ник из имени компьютера.
   const name = hardware.user_name.trim() || (lang === 'en' ? 'there' : 'друг');
@@ -248,8 +257,7 @@ export function OverviewPage({
               </div>
             ) : (
               <div className="updates-list">
-                {displayRows.slice(0, 5).map((row) => {
-                  if (row.kind === 'wua') {
+                {displayRows.slice(0, 5).map((row) => {                  if (row.kind === 'wua') {
                     const item = row.item;
                     const versionText = item.installed_version
                       ? `${versionLabel(item.installed_version)} → ${versionLabel(item.version) || '—'}`
@@ -262,12 +270,14 @@ export function OverviewPage({
                         <div className="grow">
                           <div className="name truncate" title={item.name}>{item.name}</div>
                           <div className="versions truncate">
-                            {item.kind === 'outdated' ? `${t(lang, 'drivers.kindOutdated')}${versionText ? ' · ' : ''}` : ''}
+                            {item.installed_version
+                              ? `${t(lang, 'drivers.kindOutdated')}${versionText ? ' · ' : ''}`
+                              : ''}
                             {versionText || t(lang, 'drivers.sourceWindowsUpdate')}
                           </div>
                         </div>
-                        <span className={`badge ${item.kind === 'missing' ? 'badge-warn' : 'badge-source'}`}>
-                          {item.kind === 'missing' ? t(lang, 'drivers.kindMissing') : t(lang, 'drivers.sourceWindowsUpdate')}
+                        <span className="badge badge-update" title={t(lang, 'drivers.wuUpdateBadge')}>
+                          {t(lang, 'drivers.wuBadge')}
                         </span>
                         <button type="button" className="btn btn-secondary btn-xs" onClick={onOpenDriverUpdater}>
                           <ExternalLink size={12} />{t(lang, 'drivers.openCenter')}
@@ -436,4 +446,4 @@ export function OverviewPage({
       <div className="footer-note" style={{ marginTop: 14 }}>{t(lang, 'settings.footer')}</div>
     </div>
   );
-}
+});

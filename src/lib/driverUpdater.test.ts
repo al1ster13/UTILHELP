@@ -4,10 +4,12 @@ import {
   DRIVER_ACTIVE_STATES,
   DRIVER_SUCCESS_STATES,
   DRIVER_TERMINAL_STATES,
+  actionableCatalogDriverUpdates,
   actionableDriverUpdateCount,
   actionableWuaItems,
   driverClassGroup,
   driverClassLabel,
+  driverSummaryState,
   failedSelection,
   formatDriverWarning,
   isAllSelected,
@@ -16,6 +18,7 @@ import {
   isScanStale,
   jobStats,
   mergeItemWithJob,
+  nextSelectionAfterJob,
   pruneSelection,
   reportCounts,
   selectableItems,
@@ -114,8 +117,14 @@ function makeCatalogView(id: string, update_available: boolean): ItemView {
 
 describe('константы состояний', () => {
   it('относят успешные, активные и финальные состояния к правильным группам', () => {
-    for (const state of ['installed', 'reboot_required', 'launched']) {
+    for (const state of ['installed', 'reboot_required']) {
       expect(DRIVER_SUCCESS_STATES.has(state)).toBe(true);
+      expect(DRIVER_TERMINAL_STATES.has(state)).toBe(true);
+      expect(DRIVER_ACTIVE_STATES.has(state)).toBe(false);
+    }
+    // launched, manual_required и cancelled завершают текущее задание, но НЕ скрывают драйвер из счётчиков.
+    for (const state of ['launched', 'manual_required', 'cancelled']) {
+      expect(DRIVER_SUCCESS_STATES.has(state)).toBe(false);
       expect(DRIVER_TERMINAL_STATES.has(state)).toBe(true);
       expect(DRIVER_ACTIVE_STATES.has(state)).toBe(false);
     }
@@ -254,12 +263,23 @@ describe('reportCounts', () => {
 
 describe('jobStats', () => {
   it('возвращает нули для пустого или отсутствующего задания', () => {
-    const empty = { total: 0, done: 0, installed: 0, launched: 0, needsReboot: 0, errors: 0, active: 0, percent: 0 };
+    const empty = {
+      total: 0,
+      done: 0,
+      installed: 0,
+      launched: 0,
+      manual: 0,
+      cancelled: 0,
+      needsReboot: 0,
+      errors: 0,
+      active: 0,
+      percent: 0,
+    };
     expect(jobStats(null)).toEqual(empty);
     expect(jobStats(makeJob([]))).toEqual(empty);
   });
 
-  it('считает смешанные состояния, перезагрузку и средний прогресс', () => {
+  it('считает смешанные состояния, перезагрузку, manual/cancelled и средний прогресс', () => {
     const job = makeJob(
       [
         makeItem({ id: 'wua:1', source: 'windows_update', state: 'queued', progress: 0 }),
@@ -270,18 +290,22 @@ describe('jobStats', () => {
         makeItem({ id: 'wua:6', source: 'windows_update', state: 'reboot_required', progress: 100 }),
         makeItem({ id: 'wua:7', source: 'windows_update', state: 'launched', progress: 100 }),
         makeItem({ id: 'wua:8', source: 'windows_update', state: 'error', progress: 30 }),
+        makeItem({ id: 'wua:9', source: 'windows_update', state: 'manual_required', progress: 100 }),
+        makeItem({ id: 'wua:10', source: 'windows_update', state: 'cancelled', progress: 0 }),
       ],
       { running: true },
     );
     expect(jobStats(job)).toEqual({
-      total: 8,
-      done: 4,
+      total: 10,
+      done: 6,
       installed: 2,
       launched: 1,
+      manual: 1,
+      cancelled: 1,
       needsReboot: 1,
       errors: 1,
       active: 4,
-      percent: 62,
+      percent: 60,
     });
   });
 
@@ -349,28 +373,29 @@ describe('действительные обновления для счётчи�
 
   const updater = makeState(report, job);
 
-  it('successfulCatalogItemIds возвращает id каталога без префикса только для успешных/launched', () => {
-    expect([...successfulCatalogItemIds(job)].sort()).toEqual(['cat1', 'cat2', 'cat3']);
+  it('successfulCatalogItemIds возвращает id каталога без префикса только для подтверждённой установки', () => {
+    expect([...successfulCatalogItemIds(job)].sort()).toEqual(['cat2', 'cat3']);
     expect([...successfulCatalogItemIds(null)]).toEqual([]);
     const plain = makeJob([
       makeItem({ id: 'plain-cat', source: 'catalog', source_id: 'plain-cat', state: 'installed', progress: 100 }),
+      makeItem({ id: 'manual-cat', source: 'catalog', source_id: 'manual-cat', state: 'manual_required', progress: 100 }),
       makeItem({ id: 'wua:installed', source: 'windows_update', source_id: 'installed', state: 'installed', progress: 100 }),
     ]);
     expect([...successfulCatalogItemIds(plain)]).toEqual(['plain-cat']);
   });
 
-  it('actionableWuaItems берёт только WUA-пункты отчёта, мержит job и исключает успешные/launched', () => {
+  it('actionableWuaItems берёт только WUA-пункты отчёта, мержит job и исключает установленные (launched остаётся)', () => {
     const items = actionableWuaItems(updater);
-    expect(items.map((i) => i.id).sort()).toEqual(['wua:available', 'wua:error']);
+    expect(items.map((i) => i.id).sort()).toEqual(['wua:available', 'wua:error', 'wua:launched']);
     const error = items.find((i) => i.id === 'wua:error');
     expect(error?.state).toBe('error');
     expect(error?.error).toBe('boom');
     expect(actionableWuaItems(makeState(makeReport(), null))).toEqual([]);
   });
 
-  it('actionableDriverUpdateCount складывает уникальные WUA и каталожные обновления', () => {
+  it('actionableDriverUpdateCount складывает уникальные WUA и каталожные обновления (launched/manual не скрывают)', () => {
     const drivers = [
-      makeCatalogView('cat1', true), // launched в job → не считается
+      makeCatalogView('cat1', true), // launched в job → остаётся в счётчике
       makeCatalogView('cat2', true), // installed в job → не считается
       makeCatalogView('cat3', true), // reboot_required в job → не считается
       makeCatalogView('cat4', true), // error в job → считается
@@ -378,8 +403,9 @@ describe('действительные обновления для счётчи�
       makeCatalogView('cat5', true), // дубликат в списке → не удваивает
       makeCatalogView('cat6', false),
     ];
-    // WUA: wua:available + wua:error = 2; каталог: cat4 + cat5 = 2.
-    expect(actionableDriverUpdateCount(drivers, updater)).toBe(4);
+    // WUA: wua:available + wua:error + wua:launched = 3; каталог: cat1 + cat4 + cat5 = 3.
+    expect(actionableCatalogDriverUpdates(drivers, updater).map((d) => d.id)).toEqual(['cat1', 'cat4', 'cat5']);
+    expect(actionableDriverUpdateCount(drivers, updater)).toBe(6);
 
     // WUA и каталог с одинаковым source_id — разные пункты и не подавляют друг друга.
     const sameIdReport = makeReport([
@@ -481,39 +507,80 @@ describe('классы драйверов', () => {
   });
 });
 
-describe('isItemChecked', () => {
+describe('isItemChecked и выбор после job', () => {
   const available = makeItem({ id: 'wua:a', source: 'windows_update' });
 
-  it('без job отражает только пользовательский выбор', () => {
+  it('отражает только пересечение выбора пользователя и selectable', () => {
     expect(isItemChecked(available, null, new Set())).toBe(false);
     expect(isItemChecked(available, null, new Set(['wua:a']))).toBe(true);
   });
 
-  it('во время job оставляет отмеченными все пункты задания независимо от выбора', () => {
-    const queued = { ...available, state: 'queued' };
-    const job = makeJob([queued], { running: true });
-    expect(isItemChecked(available, job, new Set())).toBe(true);
-    expect(isItemChecked(available, job, new Set(['wua:a']))).toBe(true);
+  it('не отмечает активные, установленные, manual_required, launched и cancelled пункты галочкой', () => {
+    const selectedAll = new Set(['wua:a']);
+    const running = makeJob([{ ...available, state: 'queued' }], { running: true });
+    expect(isItemChecked(available, running, selectedAll)).toBe(false);
+
+    for (const state of ['installed', 'reboot_required', 'launched', 'manual_required', 'cancelled']) {
+      const base = makeItem({ id: 'wua:x', source: 'windows_update', state, progress: 100 });
+      const job = makeJob([base], { running: false });
+      expect(isItemChecked(base, job, new Set(['wua:x']))).toBe(false);
+      expect(isItemSelectable(base, job)).toBe(false);
+    }
   });
 
-  it('после завершения отмечает успешные и выбранные ошибочные пункты, но не снятые ошибки', () => {
-    const installed = makeItem({ id: 'wua:ok', source: 'windows_update' });
-    const failed = makeItem({ id: 'wua:bad', source: 'windows_update' });
-    const job = makeJob(
-      [
-        { ...installed, state: 'installed', progress: 100 },
-        { ...failed, state: 'error', progress: 100, error: 'boom' },
-      ],
-      { running: false },
-    );
-    expect(isItemChecked(installed, job, new Set())).toBe(true);
-    expect(isItemChecked(failed, job, new Set(['wua:bad']))).toBe(true);
-    expect(isItemChecked(failed, job, new Set())).toBe(false);
+  it('после job с 7 успехами и 3 ошибками выбраны ровно 3 ошибки, а «Снять выделение» снимает всё', () => {
+    const items = [
+      ...Array.from({ length: 7 }, (_, i) =>
+        makeItem({ id: `wua:ok${i}`, source: 'windows_update', state: i === 6 ? 'manual_required' : 'installed', progress: 100 }),
+      ),
+      ...Array.from({ length: 3 }, (_, i) =>
+        makeItem({ id: `wua:err${i}`, source: 'windows_update', state: 'error', progress: 40, error: 'boom' }),
+      ),
+    ];
+    const report = makeReport(items);
+    const finished = makeJob(items, { running: false });
+    const prevSelected = new Set(items.map((item) => item.id));
 
-    const reboot = makeJob([{ ...installed, state: 'reboot_required', progress: 100 }], { running: false });
-    expect(isItemChecked(installed, reboot, new Set())).toBe(true);
-    const launched = makeJob([{ ...installed, state: 'launched', progress: 100 }], { running: false });
-    expect(isItemChecked(installed, launched, new Set())).toBe(true);
+    const afterJob = nextSelectionAfterJob(prevSelected, { id: finished.id, running: true }, finished, report, false);
+    expect([...afterJob].sort()).toEqual(['wua:err0', 'wua:err1', 'wua:err2']);
+    const selectedIds = selectableItems(report, finished).filter((item) => afterJob.has(item.id)).map((i) => i.id);
+    expect(selectedIds).toHaveLength(3);
+    expect(selectedIds).toHaveLength([...afterJob].length);
+
+    // Все selectable (3 ошибки) выбраны → «Снять выделение» очищает выбор целиком.
+    expect(isAllSelected(afterJob, report, finished)).toBe(true);
+    const cleared = toggleSelectAll(afterJob, report, finished);
+    expect(cleared.size).toBe(0);
+    expect(afterJob.size).toBe(3);
+
+    // С частичным выбором «Выбрать все» выбирает только selectable, не трогая недоступные id.
+    const partial = toggleSelectAll(new Set(['wua:err0', 'wua:ok0']), report, finished);
+    expect([...partial].sort()).toEqual(['wua:err0', 'wua:err1', 'wua:err2']);
+  });
+
+  it('отменённый пакет оставляет выбранными только ошибки, а не отменённые пункты', () => {
+    const failed = makeItem({ id: 'wua:err', source: 'windows_update', state: 'error' });
+    const cancelled = makeItem({ id: 'wua:can', source: 'windows_update', state: 'cancelled' });
+    const report = makeReport([failed, cancelled]);
+    const job = makeJob([failed, cancelled], { running: false });
+    const next = nextSelectionAfterJob(new Set([failed.id, cancelled.id]), { id: job.id, running: true }, job, report, false);
+    expect([...next]).toEqual(['wua:err']);
+  });
+});
+
+describe('driverSummaryState', () => {
+  it('при warnings и пустом списке возвращает partial, а не зелёное up_to_date', () => {
+    expect(driverSummaryState({ report: makeReport([], '2026-12-20T10:00:00Z', ['wua_unavailable: 0x8024']), scanning: false })).toBe('partial');
+  });
+
+  it('различает warnings+items, clean+empty, scanError без отчёта и scanning', () => {
+    const item = makeItem({ id: 'wua:1', source: 'windows_update', kind: 'outdated' });
+    expect(driverSummaryState({ report: makeReport([item], '2026-12-20T10:00:00Z', ['warn']), scanning: false })).toBe('items_with_warnings');
+    expect(driverSummaryState({ report: makeReport(), scanning: false })).toBe('up_to_date');
+    expect(driverSummaryState({ report: makeReport([item]), scanning: false })).toBe('found');
+    expect(driverSummaryState({ report: makeReport([], ''), scanError: 'timeout', scanning: false })).toBe('error');
+    expect(driverSummaryState({ report: makeReport(), scanError: 'timeout', scanning: false })).toBe('error');
+    expect(driverSummaryState({ report: makeReport([], ''), scanning: true })).toBe('scanning');
   });
 });
 

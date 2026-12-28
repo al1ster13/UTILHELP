@@ -9,8 +9,8 @@ import type {
   Lang,
 } from './types';
 
-/** Успешные финальные состояния пункта (установлен, нужна перезагрузка, установщик запущен). */
-export const DRIVER_SUCCESS_STATES: ReadonlySet<string> = new Set(['installed', 'reboot_required', 'launched']);
+/** Подтверждённые успешные состояния: только они скрывают драйвер из счётчиков до нового скана. */
+export const DRIVER_SUCCESS_STATES: ReadonlySet<string> = new Set(['installed', 'reboot_required']);
 
 /** Активные состояния пункта: задание ещё работает с этим пунктом. */
 export const DRIVER_ACTIVE_STATES: ReadonlySet<string> = new Set(['queued', 'downloading', 'downloaded', 'installing']);
@@ -20,6 +20,8 @@ export const DRIVER_TERMINAL_STATES: ReadonlySet<string> = new Set([
   'installed',
   'reboot_required',
   'launched',
+  'manual_required',
+  'cancelled',
   'error',
 ]);
 
@@ -95,8 +97,12 @@ export function toggleSelectAll(
   report: DriverScanReport,
   job: DriverUpdateJob | null | undefined,
 ): Set<string> {
-  if (isAllSelected(selected, report, job)) return new Set();
-  return new Set(selectableItems(report, job).map((item) => item.id));
+  const selectable = selectableItems(report, job);
+  // Если хоть одна доступная галочка уже снята, добираем все доступные.
+  // Если выбраны все доступные — очищаем выбор целиком, чтобы не оставалось старых галочек.
+  if (selectable.length > 0 && selectable.every((item) => selected.has(item.id))) return new Set();
+  if (selectable.length === 0) return new Set();
+  return new Set(selectable.map((item) => item.id));
 }
 
 /** Удаляет из выбора недоступные и отсутствующие в отчёте id. */
@@ -122,21 +128,81 @@ export function pruneSelection(
 }
 
 /**
- * Отображается ли пункт отмеченным. Пункты активного job остаются отмеченными
- * (чекбокс заблокирован), успешные пункты завершённого job тоже остаются отмеченными,
- * а ошибочные — отмечены, пока пользователь не снимет их для повтора.
+ * Отображается ли пункт отмеченным: единый источник правды — множество `selected`,
+ * отфильтрованное по доступности. Установленные, запущенные вручную и отменённые
+ * пункты галочку не показывают.
  */
 export function isItemChecked(
-  item: Pick<DriverUpdateItem, 'id'>,
+  item: DriverUpdateItem,
   job: DriverUpdateJob | null | undefined,
   selected: ReadonlySet<string>,
 ): boolean {
-  if (selected.has(item.id)) return true;
-  if (!job) return false;
-  const jobItem = job.items.find((candidate) => candidate.id === item.id);
-  if (!jobItem) return false;
-  if (job.running) return true;
-  return DRIVER_SUCCESS_STATES.has(jobItem.state);
+  return selected.has(item.id) && isItemSelectable(item, job);
+}
+
+/**
+ * Выбор после смены задания/отчёта:
+ * — старт нового job отмечает только его доступные пункты;
+ * — завершение job оставляет отмеченными только упавшие с ошибкой пункты для повтора;
+ * — «Снять выделение» вручную сбрасывает и галочки активного job.
+ */
+export function nextSelectionAfterJob(
+  current: ReadonlySet<string>,
+  prevJob: { id: string; running: boolean } | null,
+  job: DriverUpdateJob | null | undefined,
+  report: DriverScanReport,
+  reportChanged: boolean,
+  deselectRequested = false,
+): Set<string> {
+  if (deselectRequested) return new Set();
+  if (reportChanged && !(job && !job.running)) return new Set(current);
+  if (job) {
+    if (job.running) {
+      const startedNew = !prevJob || prevJob.id !== job.id;
+      if (startedNew) return new Set(job.items.map((item) => item.id));
+      return new Set(current);
+    }
+    const justFinished = !!prevJob && prevJob.id === job.id && prevJob.running && !job.running;
+    const newJob = !prevJob || prevJob.id !== job.id;
+    if (justFinished || newJob || reportChanged) {
+      // После завершения предлагаем повторить только упавшие пункты.
+      const reportIds = new Set(report.items.map((item) => item.id));
+      const next = new Set<string>();
+      for (const item of job.items) {
+        if (item.state === 'error' && (reportIds.size === 0 || reportIds.has(item.id))) next.add(item.id);
+      }
+      return next;
+    }
+  }
+  return pruneSelection(new Set(current), report, job);
+}
+
+/** Состояние верхней сводной карточки центра драйверов. */
+export type DriverSummaryState =
+  | 'scanning'
+  | 'error'
+  | 'idle'
+  | 'partial'
+  | 'items_with_warnings'
+  | 'found'
+  | 'up_to_date';
+
+export function driverSummaryState(options: {
+  report: Pick<DriverScanReport, 'scanned_at' | 'items' | 'warnings'>;
+  scanning: boolean;
+  scanError?: string | null;
+}): DriverSummaryState {
+  const { report, scanning, scanError } = options;
+  if (scanning) return 'scanning';
+  const hasReport = report.scanned_at.trim().length > 0;
+  const warnings = report.warnings ?? [];
+  if (!!scanError || (!hasReport && warnings.length > 0)) return 'error';
+  if (!hasReport) return 'idle';
+  const hasWarnings = warnings.length > 0;
+  const hasItems = report.items.length > 0;
+  if (!hasItems && hasWarnings) return 'partial';
+  if (hasItems && hasWarnings) return 'items_with_warnings';
+  return hasItems ? 'found' : 'up_to_date';
 }
 
 /** Пункты задания с ошибкой — их предлагается повторить после завершения. */
@@ -165,6 +231,8 @@ export interface DriverJobStats {
   done: number;
   installed: number;
   launched: number;
+  manual: number;
+  cancelled: number;
   needsReboot: number;
   errors: number;
   active: number;
@@ -177,6 +245,8 @@ export function jobStats(job: DriverUpdateJob | null | undefined): DriverJobStat
   let done = 0;
   let installed = 0;
   let launched = 0;
+  let manual = 0;
+  let cancelled = 0;
   let needsReboot = 0;
   let errors = 0;
   let active = 0;
@@ -185,6 +255,8 @@ export function jobStats(job: DriverUpdateJob | null | undefined): DriverJobStat
     if (DRIVER_TERMINAL_STATES.has(item.state)) done += 1;
     if (item.state === 'installed' || item.state === 'reboot_required') installed += 1;
     if (item.state === 'launched') launched += 1;
+    if (item.state === 'manual_required') manual += 1;
+    if (item.state === 'cancelled') cancelled += 1;
     if (item.state === 'reboot_required') needsReboot += 1;
     if (item.state === 'error') errors += 1;
     if (DRIVER_ACTIVE_STATES.has(item.state)) active += 1;
@@ -193,7 +265,7 @@ export function jobStats(job: DriverUpdateJob | null | undefined): DriverJobStat
   }
   const total = items.length;
   const percent = total > 0 ? Math.round(progressSum / total) : 0;
-  return { total, done, installed, launched, needsReboot, errors, active, percent };
+  return { total, done, installed, launched, manual, cancelled, needsReboot, errors, active, percent };
 }
 
 /** Устарел ли отчёт: пустой/невалидный scanned_at или возраст больше лимита (по умолчанию 30 минут). */
@@ -209,7 +281,7 @@ export function isScanStale(
   return nowMs - scannedMs > maxAgeMs;
 }
 
-/** id каталожных пунктов без префикса `catalog:` для успешных/launched пунктов задания. */
+/** id каталожных пунктов без префикса `catalog:` только для подтверждённо установленных пунктов задания. */
 export function successfulCatalogItemIds(job: DriverUpdateJob | null | undefined): Set<string> {
   const ids = new Set<string>();
   if (!job) return ids;
@@ -224,7 +296,7 @@ export function successfulCatalogItemIds(job: DriverUpdateJob | null | undefined
   return ids;
 }
 
-/** WUA-пункты отчёта, смерженные с заданием; успешные и launched исключены, ошибки остаются. */
+/** WUA-пункты отчёта, смерженные с заданием; установленные исключены, ошибки и launched/manual остаются. */
 export function actionableWuaItems(updater: DriverUpdaterState): DriverUpdateItem[] {
   const result: DriverUpdateItem[] = [];
   const seen = new Set<string>();
@@ -240,22 +312,36 @@ export function actionableWuaItems(updater: DriverUpdaterState): DriverUpdateIte
 }
 
 /**
- * Число доступных обновлений для бейджа и обзора:
- * WUA-пункты (кроме успешных/launched) + каталожные `update_available` (кроме успешных в job).
- * Уникальность — в пределах своего источника; WUA и каталог считаются отдельно.
+/**
+ * Каталожные позиции, которые реально входят в счётчик автообновлений:
+ * `update_available`, без ручной загрузки (AMD) и без подтверждённой установки в текущем job.
  */
-export function actionableDriverUpdateCount(drivers: ItemView[], updater: DriverUpdaterState): number {
-  const wuaCount = actionableWuaItems(updater).length;
+export function actionableCatalogDriverUpdates(
+  drivers: ItemView[],
+  updater: DriverUpdaterState,
+): ItemView[] {
   const successfulCatalog = successfulCatalogItemIds(updater.job);
-  const catalogIds = new Set<string>();
+  const seen = new Set<string>();
+  const result: ItemView[] = [];
   for (const driver of drivers) {
     if (!driver.update_available) continue;
     // AMD Adrenalin/Ryzen Master нельзя скачать программно — они не входят в пакетный центр.
     if (isManualDownload(driver)) continue;
     if (successfulCatalog.has(driver.id)) continue;
-    catalogIds.add(driver.id);
+    if (seen.has(driver.id)) continue;
+    seen.add(driver.id);
+    result.push(driver);
   }
-  return wuaCount + catalogIds.size;
+  return result;
+}
+
+/**
+ * Число доступных обновлений для бейджа и обзора:
+ * WUA-пункты (кроме подтверждённо установленных) + каталожные `update_available` (кроме успешных в job).
+ * Уникальность — в пределах своего источника; WUA и каталог считаются отдельно.
+ */
+export function actionableDriverUpdateCount(drivers: ItemView[], updater: DriverUpdaterState): number {
+  return actionableWuaItems(updater).length + actionableCatalogDriverUpdates(drivers, updater).length;
 }
 
 /** Локализует предупреждение отчёта; детали WUA-предупреждения прячет в details. */

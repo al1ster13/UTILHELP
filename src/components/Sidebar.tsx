@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Cpu, FolderDown, LayoutDashboard, Loader2, Newspaper, Package, ScanSearch, Settings, CircuitBoard } from 'lucide-react';
 import { t } from '../lib/i18n';
 import type { HardwareInfo, Lang, PageId } from '../lib/types';
@@ -24,7 +25,7 @@ const NAV: Array<{ id: PageId; icon: typeof LayoutDashboard; key: string }> = [
   { id: 'settings', icon: Settings, key: 'nav.settings' },
 ];
 
-export function Sidebar({ lang, page, onNavigate, hardware, scanning, onScan, programUpdates, driverUpdates, libraryCount, catalogRunning }: SidebarProps) {
+export const Sidebar = memo(function Sidebar({ lang, page, onNavigate, hardware, scanning, onScan, programUpdates, driverUpdates, libraryCount, catalogRunning }: SidebarProps) {
   const cpu = hardware?.cpu.name.replace(/\s+\d+-Core Processor.*/i, '').replace(/\(R\)|\(TM\)/g, '').trim() || 'Windows';
   const gpu = hardware?.gpus?.[0]?.name.replace(/NVIDIA\s+/i, '').replace(/AMD\s+/i, '').trim() || hardware?.os.name || t(lang, 'nav.system');
   return (
@@ -85,4 +86,4 @@ export function Sidebar({ lang, page, onNavigate, hardware, scanning, onScan, pr
       </div>
     </aside>
   );
-}
+});

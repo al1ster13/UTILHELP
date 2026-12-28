@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useCallback, useRef, useState } from 'react';
 import { CheckCircle2, Download, ExternalLink, FolderOpen, Pause, Play, RotateCw, X, AlertTriangle } from 'lucide-react';
 import { formatBytes, formatEta, formatPercent, formatSpeed } from '../lib/format';
 import { useJobs } from '../lib/downloadsStore';
@@ -37,7 +37,7 @@ function stateLabel(lang: Lang, state: string): string {
   return t(lang, map[state] ?? 'downloads.queued');
 }
 
-function JobRow({ lang, job, onPause, onResume, onCancel, onOpenJob, onRevealJob, onRetryJob }: { lang: Lang; job: DownloadJobView } & Pick<TrayProps, 'onPause' | 'onResume' | 'onCancel' | 'onOpenJob' | 'onRevealJob' | 'onRetryJob'>) {
+const JobRow = memo(function JobRow({ lang, job, onPause, onResume, onCancel, onOpenJob, onRevealJob, onRetryJob }: { lang: Lang; job: DownloadJobView } & Pick<TrayProps, 'onPause' | 'onResume' | 'onCancel' | 'onOpenJob' | 'onRevealJob' | 'onRetryJob'>) {
   const percent = formatPercent(job.received, job.total);
   const active = isActive(job);
   const paused = job.state === 'paused';
@@ -117,7 +117,7 @@ function JobRow({ lang, job, onPause, onResume, onCancel, onOpenJob, onRevealJob
       </div>
     </div>
   );
-}
+});
 
 export function DownloadTray({ lang, hyperHandoff, onClose, onPause, onResume, onCancel, onOpenJob, onRevealJob, onRetryJob, onFollowHyper, onDismissHyper }: TrayProps) {
   const [showFinished, setShowFinished] = useState(true);
@@ -134,6 +134,16 @@ export function DownloadTray({ lang, hyperHandoff, onClose, onPause, onResume, o
   const finished = jobs.filter((j) => !isActive(j) && j.state !== 'cancelled');
   const shownFinished = showFinished ? finished : [];
   const isEmpty = active.length === 0 && shownFinished.length === 0 && !hyperHandoff;
+
+  // Стабильные обёртки над коллбеками родителя: memo(JobRow) работает, даже если App передаёт новые функции.
+  const callbacksRef = useRef({ onPause, onResume, onCancel, onOpenJob, onRevealJob, onRetryJob });
+  callbacksRef.current = { onPause, onResume, onCancel, onOpenJob, onRevealJob, onRetryJob };
+  const handlePause = useCallback((id: string) => callbacksRef.current.onPause(id), []);
+  const handleResume = useCallback((id: string) => callbacksRef.current.onResume(id), []);
+  const handleCancel = useCallback((id: string) => callbacksRef.current.onCancel(id), []);
+  const handleOpenJob = useCallback((job: DownloadJobView) => callbacksRef.current.onOpenJob(job), []);
+  const handleRevealJob = useCallback((job: DownloadJobView) => callbacksRef.current.onRevealJob(job), []);
+  const handleRetryJob = useCallback((job: DownloadJobView) => callbacksRef.current.onRetryJob?.(job), []);
 
   return (
     <aside ref={trayRef} className="tray" role="dialog" aria-modal="false" aria-label={t(lang, 'downloads.title')} tabIndex={-1}>
@@ -166,11 +176,11 @@ export function DownloadTray({ lang, hyperHandoff, onClose, onPause, onResume, o
         )}
         {active.length > 0 && <div className="tray-section-label">{t(lang, 'downloads.active')}</div>}
         {active.map((job) => (
-          <JobRow key={job.id} lang={lang} job={job} onPause={onPause} onResume={onResume} onCancel={onCancel} onOpenJob={onOpenJob} onRevealJob={onRevealJob} onRetryJob={onRetryJob} />
+          <JobRow key={job.id} lang={lang} job={job} onPause={handlePause} onResume={handleResume} onCancel={handleCancel} onOpenJob={handleOpenJob} onRevealJob={handleRevealJob} onRetryJob={onRetryJob ? handleRetryJob : undefined} />
         ))}
         {shownFinished.length > 0 && <div className="tray-section-label">{t(lang, 'downloads.done')}</div>}
         {shownFinished.map((job) => (
-          <JobRow key={job.id} lang={lang} job={job} onPause={onPause} onResume={onResume} onCancel={onCancel} onOpenJob={onOpenJob} onRevealJob={onRevealJob} onRetryJob={onRetryJob} />
+          <JobRow key={job.id} lang={lang} job={job} onPause={handlePause} onResume={handleResume} onCancel={handleCancel} onOpenJob={handleOpenJob} onRevealJob={handleRevealJob} onRetryJob={onRetryJob ? handleRetryJob : undefined} />
         ))}
         {isEmpty && (
           <div className="empty" style={{ padding: '28px 10px' }}>

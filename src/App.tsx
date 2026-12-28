@@ -9,8 +9,13 @@ import {
   jobStats,
 } from './lib/driverUpdater';
 import { humanizeError } from './lib/errors';
+import { localizeBackendToast, isAppUpdateCancelState } from './lib/backendI18n';
 import { localized, t } from './lib/i18n';
+import { applyCatalogItemProgress } from './lib/itemProgress';
+import { isUpdateDownloadCancelled } from './lib/settingsHelpers';
 import { manualDownloadUrl } from './lib/manualDownload';
+import { createSettingsQueue, type SettingsQueue } from './lib/settingsQueue';
+import { playChime } from './lib/sound';
 import { applyThemeToDocument, resolveBackdrop, resolveTheme } from './lib/themes';
 import type {
   AppEvent,
@@ -104,87 +109,6 @@ const EMPTY_DRIVER_UPDATER: DriverUpdaterState = {
 
 const PAGES: PageId[] = ['overview', 'programs', 'drivers', 'library', 'news', 'settings'];
 
-// Локализует служебные тосты, которые ядро формирует на русском.
-// Ошибки дополнительно прогоняются через humanizeError в обработчике события.
-function localizeBackendToast(lang: Lang, title: string, message: string): { title: string; message: string } {
-  const hyperHandoff = message.match(/^«(.+)» передано в HyperDownload \(GID (.+)\)\.$/);
-  if (hyperHandoff) {
-    return {
-      title,
-      message: lang === 'en'
-        ? `“${hyperHandoff[1]}” sent to HyperDownload (Download ID ${hyperHandoff[2]}).`
-        : `«${hyperHandoff[1]}» передано в HyperDownload (ID загрузки ${hyperHandoff[2]}).`,
-    };
-  }
-  if (lang !== 'en') return { title, message };
-  const titles: Record<string, string> = {
-    'Сервер UTILHELP': 'UTILHELP server',
-    'Сканирование': 'Scan',
-    'Драйверы': 'Drivers',
-    'Библиотека': 'Library',
-    'Установка': 'Installation',
-    'Загрузка': 'Download',
-    'Каталог': 'Catalog',
-    'Обновление': 'Update',
-    'Обновление каталога': 'Catalog update',
-    'Новости': 'News',
-    'Интеграции': 'Integrations',
-    'Настройки': 'Settings',
-  };
-  let outTitle = titles[title] ?? title;
-  let outMessage = message;
-  const prefix = (from: string, to: string) => {
-    if (outMessage.startsWith(from)) outMessage = to + outMessage.slice(from.length);
-  };
-  prefix('Не удалось обновить данные с сервера: ', 'Could not refresh data from the server: ');
-  outMessage = outMessage.replace('. Показаны кэш или встроенные данные.', '. Showing saved or built-in data.');
-  if (outMessage.startsWith('Некорректный адрес сервера «')) {
-    outMessage = outMessage
-      .replace('Некорректный адрес сервера «', 'Invalid server address “')
-      .replace('»: используется встроенный каталог.', '”: using the built-in catalog.');
-  }
-  prefix('Файл скачан, но метаданные не сохранены: ', 'File downloaded, but metadata was not saved: ');
-  prefix('Не удалось запустить установщик: ', 'Could not launch the installer: ');
-  prefix('Начата загрузка: ', 'Download started: ');
-  prefix('Файл удалён: ', 'File deleted: ');
-  prefix('Файл распакован: ', 'Archive extracted: ');
-  prefix('Каталог обновлён: ', 'Catalog updated: ');
-  prefix('Найдено обновление: ', 'Update found: ');
-  prefix('Доступно обновление: ', 'Update available: ');
-  prefix('Инструмент зарегистрирован: ', 'Tool registered: ');
-  prefix('Регистрация инструмента удалена', 'Tool unregistered');
-  prefix(
-    'rustyfiles не найден — папка открыта в Проводнике. Путь можно указать в настройках.',
-    'rustyfiles not found — the folder was opened in Explorer. You can set its path in Settings.',
-  );
-  if (outMessage.startsWith('«') && outMessage.includes('» передано в HyperDownload (GID ')) {
-    outMessage = `“${outMessage.slice(1).replace('» передано в HyperDownload (GID ', '” sent to HyperDownload (Download ID ')}`;
-  }
-  return { title: outTitle, message: outMessage };
-}
-
-function playChime(success: boolean) {
-  try {
-    const AudioCtor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtor) return;
-    const ctx = new AudioCtor();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(success ? 740 : 330, ctx.currentTime);
-    if (success) osc.frequency.exponentialRampToValueAtTime(988, ctx.currentTime + 0.12);
-    gain.gain.setValueAtTime(0.0001, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.07, ctx.currentTime + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.28);
-    osc.connect(gain).connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.3);
-    window.setTimeout(() => void ctx.close().catch(() => {}), 500);
-  } catch {
-    /* звук не критичен */
-  }
-}
-
 export default function App() {
   const [booted, setBooted] = useState(false);
   const [fatal, setFatal] = useState<string | null>(null);
@@ -198,7 +122,10 @@ export default function App() {
   const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null);
   const [appVersion, setAppVersion] = useState('2.1.0');
   const [paths, setPaths] = useState<PathsInfo>(EMPTY_PATHS);
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>('interface');
+  const [settingsTarget, setSettingsTarget] = useState<{ section: SettingsSection; nonce: number }>({
+    section: 'interface',
+    nonce: 0,
+  });
   const [newsTargetId, setNewsTargetId] = useState<string | null>(null);
   const [catalogPreset, setCatalogPreset] = useState<{ kind: 'program' | 'driver'; status: 'update'; nonce: number } | null>(null);
   const [catalogProgress, setCatalogProgress] = useState<CatalogProgress>({ running: false, done: 0, total: 0 });
@@ -226,6 +153,7 @@ export default function App() {
   const [extracting, setExtracting] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ type: 'deleteFile'; file: LibraryFile } | { type: 'deleteAll' } | null>(null);
   const [startingIds, setStartingIds] = useState<Set<string>>(new Set());
+  const startingIdsRef = useRef<Set<string>>(new Set());
   // Сводка загрузок меняется только при смене состояния/состава, а не на каждом прогрессе.
   const { activeCount: activeDownloads, itemStates } = useDownloadSummary();
 
@@ -245,11 +173,37 @@ export default function App() {
   const cliSeenRef = useRef<Map<string, number>>(new Map());
   const bootedRef = useRef(false);
   const favoritesSeq = useRef(0);
+  const newsSeq = useRef(0);
+  const autostartSeq = useRef(0);
+  const confirmedAutostartRef = useRef<boolean | null>(null);
+  const autostartChainRef = useRef<Promise<unknown>>(Promise.resolve());
+  const pushErrorRef = useRef<(l: Lang, err: unknown) => void>(() => {});
+  const settingsQueueRef = useRef<SettingsQueue | null>(null);
+  if (!settingsQueueRef.current) {
+    settingsQueueRef.current = createSettingsQueue({
+      save: (s) => api.saveSettings(s),
+      onUpdate: (next) => {
+        settingsRef.current = next;
+        setSettings(next);
+      },
+      mergeSaved: (saved) => ({
+        ...saved,
+        favorites: settingsRef.current ? settingsRef.current.favorites : saved.favorites,
+      }),
+      onError: (err) => {
+        const l = settingsRef.current?.language ?? 'ru';
+        pushErrorRef.current(l, err);
+      },
+    });
+  }
+  const settingsQueue = settingsQueueRef.current;
 
   // Синхронно обновляем state и ref, чтобы события/повторные клики видели актуальный статус.
   // Счётчик поколений не даёт устаревшим ответам invoke/bootstrap перезаписать более новые события.
   const applyDriverUpdater = useCallback((next: DriverUpdaterState | ((prev: DriverUpdaterState) => DriverUpdaterState)) => {
-    const resolved = typeof next === 'function' ? next(driverUpdaterRef.current) : next;
+    const prev = driverUpdaterRef.current;
+    const resolved = typeof next === 'function' ? next(prev) : next;
+    if (Object.is(resolved, prev)) return; // Без изменений — без лишнего рендера и смены поколения.
     driverStateSeq.current += 1;
     driverUpdaterRef.current = resolved;
     setDriverUpdater(resolved);
@@ -271,13 +225,31 @@ export default function App() {
     const human = humanizeError(l, errorText(err));
     pushToast(level, t(l, titleKey), human.message, human.details);
   };
+  pushErrorRef.current = (l, err) => pushError(l, err);
 
   const dismissToast = useCallback((id: number) => setToasts((prev) => prev.filter((toast) => toast.id !== id)), []);
 
-  const applyBootstrap = (b: Bootstrap, driverSeqAtRequest?: number, settingsSeqAtRequest?: number, favoritesSeqAtRequest?: number) => {
+  const applyBootstrap = (
+    b: Bootstrap,
+    driverSeqAtRequest?: number,
+    settingsSeqAtRequest?: number,
+    favoritesSeqAtRequest?: number,
+    newsSeqAtRequest?: number,
+  ) => {
+    confirmedAutostartRef.current = b.settings.autostart;
+    // Обновляем базис очереди; несохранённые локальные поля setBase не затирает.
+    settingsQueue.setBase(b.settings);
     // Если настройки успели измениться (трей / сохранение) после запроса bootstrap,
     // не откатываем их устаревшим ответом.
-    if (settingsSeqAtRequest === undefined || settingsSeq.current === settingsSeqAtRequest) {
+    // Если есть незавершённые правки в очереди — UI берём из очереди (там b.settings + локальные патчи),
+    // чтобы bootstrap, ушедший до завершения save, не вернул старую палитру в state на долю секунды.
+    if (settingsQueue.hasPending && settingsQueue.current) {
+      const queued = settingsRef.current
+        ? { ...settingsQueue.current, favorites: settingsRef.current.favorites }
+        : settingsQueue.current;
+      settingsRef.current = queued;
+      setSettings(queued);
+    } else if (settingsSeqAtRequest === undefined || settingsSeq.current === settingsSeqAtRequest) {
       const nextSettings = favoritesSeqAtRequest !== undefined
         && favoritesSeqAtRequest !== favoritesSeq.current
         && settingsRef.current
@@ -290,7 +262,9 @@ export default function App() {
     setDrivers(b.drivers);
     setScan(b.scan);
     setLibrary(b.library);
-    setNews(b.news);
+    if (newsSeqAtRequest === undefined || newsSeq.current === newsSeqAtRequest) {
+      setNews(b.news);
+    }
     downloadsStore.replace(b.downloads);
     setTools(b.tools);
     setAppUpdate(b.app_update);
@@ -317,9 +291,10 @@ export default function App() {
     const seq = driverStateSeq.current;
     const settingsSeqAtRequest = settingsSeq.current;
     const favoritesSeqAtRequest = favoritesSeq.current;
+    const newsSeqAtRequest = newsSeq.current;
     try {
       const b = await api.bootstrap();
-      applyBootstrap(b, seq, settingsSeqAtRequest, favoritesSeqAtRequest);
+      applyBootstrap(b, seq, settingsSeqAtRequest, favoritesSeqAtRequest, newsSeqAtRequest);
       return b;
     } catch (err) {
       pushError(settingsRef.current?.language ?? 'ru', err);
@@ -381,41 +356,48 @@ export default function App() {
     }
   };
 
-  const updateSettings = async (patch: Partial<AppSettings>) => {
-    const base = settingsRef.current;
-    if (!base) return;
-    const prev = base;
-    const next = { ...base, ...patch };
-    const seq = ++settingsSeq.current;
-    const favSeqAtRequest = favoritesSeq.current;
-    settingsRef.current = next;
-    setSettings(next);
-    try {
-      // Автозапуск меняется отдельной командой: устаревшее сохранение остальных
-      // настроек не должно перезаписать переключатель, нажатый в трее.
-      const saved = patch.autostart !== undefined && Object.keys(patch).length === 1
-        ? await api.setAutostart(patch.autostart)
-        : await api.saveSettings(next);
-      // Более поздняя правка уже отправлена: не откатываем её старым ответом.
-      if (seq !== settingsSeq.current) return;
-      const nextSaved = favSeqAtRequest === favoritesSeq.current || !settingsRef.current
-        ? saved
-        : { ...saved, favorites: settingsRef.current.favorites };
-      settingsRef.current = nextSaved;
-      setSettings(nextSaved);
-      if (patch.language && patch.language !== prev.language) {
+  // Сохранение настроек идёт строго последовательно через SettingsQueue:
+  // старый запрос не запишется поверх нового, а сбой откатывает только свои поля.
+  // Новости на язык интерфейса не зависят (двуязычный JSON, выбор локали на фронте) — fetchNews не дёргаем.
+  const updateSettings = (patch: Partial<AppSettings>) => {
+    if (!settingsRef.current) return;
+    settingsSeq.current += 1;
+    const { autostart, ...rest } = patch;
+    if (Object.keys(rest).length > 0) {
+      settingsQueue.apply(rest);
+    }
+    if (autostart !== undefined) {
+      // Автозапуск меняется отдельной командой set_autostart (реестр + откат реестра при сбое).
+      // Цепочка промисов сериализует быстрые клики по переключателю.
+      const prevAutostart = confirmedAutostartRef.current ?? settingsRef.current.autostart;
+      const seq = ++autostartSeq.current;
+      const optimistic = { ...settingsRef.current, autostart };
+      settingsRef.current = optimistic;
+      setSettings(optimistic);
+      settingsQueue.syncExternal({ autostart });
+      const run = autostartChainRef.current.then(async () => {
         try {
-          const feed = await api.fetchNews(false);
-          if (seq === settingsSeq.current) setNews(feed);
-        } catch {
-          /* новости обновятся при следующем запуске */
+          const saved = await api.setAutostart(autostart);
+          confirmedAutostartRef.current = saved.autostart;
+          // Если уже нажали переключатель ещё раз — не затираем более свежее оптимистичное значение.
+          if (autostartSeq.current === seq && settingsRef.current) {
+            const next = { ...settingsRef.current, autostart: saved.autostart };
+            settingsRef.current = next;
+            setSettings(next);
+            settingsQueue.syncExternal({ autostart: saved.autostart });
+          }
+        } catch (err) {
+          confirmedAutostartRef.current = prevAutostart;
+          if (autostartSeq.current === seq && settingsRef.current) {
+            const next = { ...settingsRef.current, autostart: prevAutostart };
+            settingsRef.current = next;
+            setSettings(next);
+            settingsQueue.syncExternal({ autostart: prevAutostart });
+          }
+          pushError(settingsRef.current?.language ?? 'ru', err);
         }
-      }
-    } catch (err) {
-      if (seq !== settingsSeq.current) return;
-      settingsRef.current = prev;
-      setSettings(prev);
-      pushError(prev.language, err);
+      });
+      autostartChainRef.current = run.catch(() => {});
     }
   };
 
@@ -506,6 +488,7 @@ export default function App() {
         const next = { ...base, favorites };
         settingsRef.current = next;
         setSettings(next);
+        settingsQueue.syncExternal({ favorites });
       }
       const patch = (list: ItemView[]) => list.map((i) => (i.id === item.id ? { ...i, favorite: favorites.includes(i.id) } : i));
       if (item.kind === 'program') setPrograms(patch);
@@ -527,7 +510,8 @@ export default function App() {
       }
       return;
     }
-    if (startingIds.has(item.id)) return;
+    if (startingIdsRef.current.has(item.id)) return;
+    startingIdsRef.current.add(item.id);
     setStartingIds((prev) => new Set(prev).add(item.id));
     const existing = downloadsStore.getJobs().find((job) => job.item_id === item.id && ['queued', 'downloading', 'paused'].includes(job.state));
     try {
@@ -548,6 +532,7 @@ export default function App() {
     } catch (err) {
       pushError(l, err);
     } finally {
+      startingIdsRef.current.delete(item.id);
       setStartingIds((prev) => {
         const next = new Set(prev);
         next.delete(item.id);
@@ -656,7 +641,8 @@ export default function App() {
         break;
       }
       case 'driver_scan_progress':
-        applyDriverUpdater((prev) => (prev.scanning ? { ...prev } : { ...prev, scanning: true }));
+        // Не клонируем объект, если scanning уже true — React пропускает ререндер.
+        applyDriverUpdater((prev) => (prev.scanning ? prev : { ...prev, scanning: true }));
         setDriverScanStage(event.stage);
         break;
       case 'driver_scan_finished':
@@ -672,13 +658,31 @@ export default function App() {
         if (!event.job.running && wasRunning) {
           driverJobWasRunning.current = false;
           const st = jobStats(event.job);
-          const installedTotal = st.installed + st.launched;
+          const manualCount = st.manual;
+          const cancelledCount = st.cancelled;
+          const title = t(l, 'drivers.toastDoneTitle');
           if (st.errors > 0 || event.job.error) {
-            pushToast('warning', t(l, 'drivers.toastDoneTitle'), t(l, 'drivers.toastDoneMsg', { installed: installedTotal, errors: st.errors }));
+            // Статус установщика, запущенного отдельно, ещё не известен — не выдаём его за установленный.
+            const msg = st.launched > 0
+              ? t(l, 'drivers.toastPartialMsg', { installed: st.installed, launched: st.launched, errors: st.errors })
+              : t(l, 'drivers.toastDoneMsg', { installed: st.installed, errors: st.errors });
+            pushToast('warning', title, msg);
+          } else if (manualCount > 0) {
+            pushToast('info', title, t(l, 'drivers.toastManualMsg', { manual: manualCount, installed: st.installed }));
+          } else if (st.launched > 0) {
+            // Установщики только запущены — успешным звуком установки не отмечаем.
+            pushToast('info', title, t(l, 'drivers.toastLaunchedOnlyMsg', { launched: st.launched }));
           } else if (st.needsReboot > 0) {
-            pushToast('warning', t(l, 'drivers.toastDoneTitle'), t(l, 'drivers.toastRebootMsg', { installed: st.installed }));
+            pushToast('warning', title, t(l, 'drivers.toastRebootMsg', { installed: st.installed }));
+          } else if (
+            st.installed === 0 &&
+            st.launched === 0 &&
+            manualCount === 0 &&
+            (cancelledCount > 0 || event.job.items.some((i) => i.state === 'cancelled'))
+          ) {
+            pushToast('info', title, t(l, 'drivers.toastCancelled'));
           } else {
-            pushToast('success', t(l, 'drivers.toastDoneTitle'), t(l, 'drivers.toastDoneMsg', { installed: installedTotal, errors: 0 }));
+            pushToast('success', title, t(l, 'drivers.toastDoneMsg', { installed: st.installed, errors: 0 }));
             if (settingsRef.current?.notification_sounds !== false) playChime(true);
           }
           void reloadBootstrap();
@@ -690,20 +694,11 @@ export default function App() {
           setRefreshing(true);
           setCatalogProgress((prev) => ({ running: event.total > 1 ? true : prev.running, done: event.done, total: event.total }));
         }
-        const itemFinished = event.done > 0 || !!event.error || !!event.version;
-        const patch = (list: ItemView[]) =>
-          list.map((i) =>
-            i.id === event.item_id
-              ? {
-                  ...i,
-                  resolving: itemFinished ? false : i.resolving,
-                  discovery_error: itemFinished ? (event.error ?? null) : i.discovery_error,
-                  resolved: i.resolved && event.version ? { ...i.resolved, version: event.version } : i.resolved,
-                }
-              : i,
-          );
-        setPrograms(patch);
-        setDrivers(patch);
+        if (event.item_id) {
+          // Хелпер возвращает тот же массив, если поля элемента не изменились — React пропустит ререндер.
+          setPrograms((prev) => applyCatalogItemProgress(prev, event));
+          setDrivers((prev) => applyCatalogItemProgress(prev, event));
+        }
         if (!singleResolveRef.current && event.total <= 1 && event.done >= event.total) {
           setCatalogProgress({ running: false, done: event.done, total: event.total });
         }
@@ -762,6 +757,14 @@ export default function App() {
         }
         break;
       case 'app_update_progress':
+        if (isAppUpdateCancelState(event.state)) {
+          // Отмена пользователем — штатное завершение: снимаем busy, state оставляем с текстом отмены,
+          // чтобы SettingsPage (isUpdateDownloadCancelled) показал нейтральный статус вместо ошибки.
+          setUpdateProgress({ received: 0, total: event.total ?? null, state: event.state });
+          setUpdateBusy(false);
+          pushToast('info', t(l, 'update.title'), t(l, 'settings.updateCancelled'));
+          break;
+        }
         setUpdateProgress({ received: event.received, total: event.total ?? null, state: event.state });
         if (event.state === 'ready') {
           // Блокировку снимает сам обработчик скачивания только после завершения загрузки;
@@ -782,16 +785,20 @@ export default function App() {
         }
         break;
       }
-      case 'notice':
+      case 'notice': {
         // Ручной итог проверки обновлений показываем независимо от настройки уведомлений.
-        pushToast('info', event.title, event.message, undefined, true);
+        const localizedNotice = localizeBackendToast(l, event.title, event.message);
+        pushToast('info', localizedNotice.title, localizedNotice.message, undefined, true);
         break;
+      }
       case 'cli_command':
         void handleCli(event.command);
         break;
       case 'settings_changed': {
         // Настройки изменены из трея (автозапуск). Берём из события только autostart,
         // чтобы не перетереть оптимистичные изменения остальных полей в UI.
+        confirmedAutostartRef.current = event.settings.autostart;
+        settingsQueue.syncExternal({ autostart: event.settings.autostart });
         const base = settingsRef.current;
         const nextSettings = base ? { ...base, autostart: event.settings.autostart } : event.settings;
         settingsRef.current = nextSettings;
@@ -820,9 +827,10 @@ export default function App() {
         const seq = driverStateSeq.current;
         const settingsSeqAtRequest = settingsSeq.current;
         const favoritesSeqAtRequest = favoritesSeq.current;
+        const newsSeqAtRequest = newsSeq.current;
         const b = await api.bootstrap();
         if (cancelled) return;
-        applyBootstrap(b, seq, settingsSeqAtRequest, favoritesSeqAtRequest);
+        applyBootstrap(b, seq, settingsSeqAtRequest, favoritesSeqAtRequest, newsSeqAtRequest);
         if (b.pending_cli) void handleCli(b.pending_cli, true);
       } catch (err) {
         if (!cancelled) setFatal(errorText(err));
@@ -869,7 +877,9 @@ export default function App() {
       const state = `${resolved.appearance}:${backdrop}`;
       if (state !== lastWindowState) {
         lastWindowState = state;
-        void api.setWindowTheme(resolved.appearance, backdrop !== 'none', backdrop).catch(() => {});
+        void api.setWindowTheme(resolved.appearance, backdrop !== 'none', backdrop).catch((err) => {
+          console.warn('set_window_theme failed', err);
+        });
       }
     };
     apply();
@@ -914,7 +924,6 @@ export default function App() {
         const next = PAGES[Number(e.key) - 1];
         setPage(next);
         setDrawerId(null);
-        if (next === 'settings') setSettingsSection('interface');
         if (next === 'news') setNewsTargetId(null);
       } else if (e.key === 'Escape') {
         if (confirm) setConfirm(null);
@@ -980,6 +989,7 @@ export default function App() {
   const updateSettingsRef = useRef(updateSettings);
   updateSettingsRef.current = updateSettings;
   const stableScan = useCallback(() => { void scanSystemRef.current(); }, []);
+  const stableToggleTray = useCallback(() => { setTrayOpen((v) => !v); }, []);
   const stableRefreshCatalog = useCallback(() => { void refreshCatalogRef.current(true); }, []);
   const stableSetProgramsView = useCallback((mode: ViewMode) => { void updateSettingsRef.current({ view_programs: mode }); }, []);
   const stableSetDriversView = useCallback((mode: ViewMode) => { void updateSettingsRef.current({ view_drivers: mode }); }, []);
@@ -1042,17 +1052,14 @@ export default function App() {
   };
 
   // ===== Обработчики загрузок =====
-  const applyJob = (job: DownloadJobView | null) => {
-    if (job) downloadsStore.upsert(job);
-  };
   const pauseJob = (id: string) => {
-    void api.pauseDownload(id).then(applyJob).catch((err) => pushError(lang, err));
+    void downloadsStore.pauseJob(id).catch((err) => pushError(lang, err));
   };
   const resumeJob = (id: string) => {
-    void api.resumeDownload(id).then(applyJob).catch((err) => pushError(lang, err));
+    void downloadsStore.resumeJob(id).catch((err) => pushError(lang, err));
   };
   const cancelJob = (id: string) => {
-    void api.cancelDownload(id).then(applyJob).catch((err) => pushError(lang, err));
+    void downloadsStore.cancelJob(id).catch((err) => pushError(lang, err));
   };
   const pauseItem = (item: ItemView) => {
     const job = downloadsStore.getJobs().find((j) => j.item_id === item.id && ['queued', 'downloading'].includes(j.state));
@@ -1085,15 +1092,19 @@ export default function App() {
 
   // ===== Обработчики новостей и обновлений =====
   const refreshNews = async () => {
+    const mySeq = ++newsSeq.current;
     setNewsRefreshing(true);
     try {
       const feed = await api.fetchNews(true);
-      setNews(feed);
-      pushToast('success', t(lang, 'toast.newsUpdated'));
+      // Если за время ручного запроса стартовало более новое ручное обновление — устаревший ответ игнорируем.
+      if (newsSeq.current === mySeq) {
+        setNews(feed);
+        pushToast('success', t(lang, 'toast.newsUpdated'));
+      }
     } catch (err) {
-      pushError(lang, err);
+      if (newsSeq.current === mySeq) pushError(lang, err);
     } finally {
-      setNewsRefreshing(false);
+      if (newsSeq.current === mySeq) setNewsRefreshing(false);
     }
   };
   const checkUpdate = async () => {
@@ -1123,7 +1134,12 @@ export default function App() {
       setUpdatePath(path);
     } catch (err) {
       setUpdateBusy(false);
-      pushError(lang, err);
+      // Отмену пользователем показываем нейтральным тостом, без красной ошибки.
+      if (isUpdateDownloadCancelled(errorText(err)) || isAppUpdateCancelState(`error: ${errorText(err)}`)) {
+        pushToast('info', t(lang, 'update.title'), t(lang, 'settings.updateCancelled'));
+      } else {
+        pushError(lang, err);
+      }
     } finally {
       setUpdateBusy(false);
     }
@@ -1174,7 +1190,11 @@ export default function App() {
     } catch (err) {
       setUpdateBusy(false);
       setUpdateModalOpen(false);
-      pushError(l, err);
+      if (isUpdateDownloadCancelled(errorText(err)) || isAppUpdateCancelState(`error: ${errorText(err)}`)) {
+        pushToast('info', t(l, 'update.title'), t(l, 'settings.updateCancelled'));
+      } else {
+        pushError(l, err);
+      }
     } finally {
       selfUpdateRunningRef.current = false;
     }
@@ -1240,6 +1260,14 @@ export default function App() {
     onOpenInstallDir: handleOpenInstallDir,
   };
 
+  // Стабильные колбэки навигации/шапки/сайдбара (setState-функции стабильны во всех рендерах).
+  const navigateStable = useCallback((next: PageId, section?: SettingsSection) => {
+    setPage(next);
+    setDrawerId(null);
+    setCatalogPreset(null);
+    if (next === 'settings' && section) setSettingsTarget({ section, nonce: Date.now() });
+    if (next === 'news') setNewsTargetId(null);
+  }, []);
   // ===== Рендер =====
   if (fatal) {
     const fatalHuman = humanizeError(bootLang, fatal);
@@ -1273,13 +1301,7 @@ export default function App() {
     );
   }
 
-  const navigate = (next: PageId, section?: SettingsSection) => {
-    setPage(next);
-    setDrawerId(null);
-    setCatalogPreset(null);
-    if (next === 'settings') setSettingsSection(section ?? 'interface');
-    if (next === 'news') setNewsTargetId(null);
-  };
+  const navigate = navigateStable;
   const openNews = (id: string) => {
     setNewsTargetId(id);
     setPage('news');
@@ -1314,24 +1336,24 @@ export default function App() {
         refreshing={refreshing || catalogProgress.running}
         activeDownloads={activeDownloads}
         trayOpen={trayOpen}
-        onRefresh={() => void refreshCatalog(true)}
-        onToggleTray={() => setTrayOpen((v) => !v)}
+        onRefresh={stableRefreshCatalog}
+        onToggleTray={stableToggleTray}
       />
       <div className="app-body">
         <Sidebar
           lang={lang}
           page={page}
-          onNavigate={navigate}
+          onNavigate={navigateStable}
           hardware={scan.hardware}
           scanning={scanning}
-          onScan={() => void scanSystem()}
+          onScan={stableScan}
           programUpdates={programUpdates}
           driverUpdates={driverUpdateBadgeCount}
           libraryCount={library.stats.files}
           catalogRunning={refreshing || catalogProgress.running}
         />
         <main className="main">
-          <div className="page-scroll" key={page} tabIndex={-1}>
+          <div className="page-scroll" tabIndex={-1}>
             {page === 'overview' && (
               <OverviewPage
                 lang={lang}
@@ -1403,6 +1425,7 @@ export default function App() {
                 onScan={() => void scanDriverUpdates()}
                 onInstall={(ids) => void startDriverUpdate(ids)}
                 onOpenCatalog={() => setDriverView('catalog')}
+                onOpenLibrary={() => setPage('library')}
                 subTabs={
                   <DriversSubtabs
                     lang={lang}
@@ -1466,6 +1489,7 @@ export default function App() {
             )}
             {page === 'settings' && (
               <SettingsPage
+                key={settingsTarget.nonce}
                 lang={lang}
                 settings={settings}
                 tools={tools}
@@ -1477,7 +1501,7 @@ export default function App() {
                 updateProgress={updateProgress}
                 updatePath={updatePath}
                 checkingUpdate={checkingUpdate}
-                initialSection={settingsSection}
+                initialSection={settingsTarget.section}
                 onUpdate={(patch) => void updateSettings(patch)}
                 onChooseFolder={() => void chooseDownloadsFolder()}
                 onPickExe={(kind) => void pickExe(kind)}

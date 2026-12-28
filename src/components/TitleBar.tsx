@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { Copy, Download, Minus, RefreshCw, Square, X } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { api } from '../lib/api';
@@ -16,7 +16,7 @@ interface TitleBarProps {
   onToggleTray: () => void;
 }
 
-export function TitleBar({ lang, version, refreshing, activeDownloads, trayOpen, onRefresh, onToggleTray }: TitleBarProps) {
+export const TitleBar = memo(function TitleBar({ lang, version, refreshing, activeDownloads, trayOpen, onRefresh, onToggleTray }: TitleBarProps) {
   const [maximized, setMaximized] = useState(false);
 
   // Синхронизируем иконку «Развернуть/Восстановить» с реальным состоянием окна,
@@ -93,4 +93,4 @@ export function TitleBar({ lang, version, refreshing, activeDownloads, trayOpen,
       </div>
     </header>
   );
-}
+});

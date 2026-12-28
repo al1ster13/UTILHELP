@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import {
   Archive,
   ArrowUpCircle,
@@ -34,6 +35,7 @@ import {
 import { api, errorText } from '../lib/api';
 import { humanizeError } from '../lib/errors';
 import { formatBytes, formatDate, formatPercent } from '../lib/format';
+import { isUpdateDownloadCancelled, resolveProbeUrl } from '../lib/settingsHelpers';
 import { localized, t } from '../lib/i18n';
 import { getPalette, resolveBackdrop, resolveTheme, THEME_PALETTES, type ThemeAppearance } from '../lib/themes';
 import type { AppSettings, AppUpdateInfo, CatalogMeta, Lang, PathsInfo, ServerProbe, SettingsSection, Theme, ToolsStatus, WindowBackdrop } from '../lib/types';
@@ -122,21 +124,52 @@ function NumberInput({ value, min, max, onCommit, label }: { value: number; min:
   );
 }
 
-function TextSetting({ value, onCommit, placeholder, label }: { value: string; onCommit: (value: string) => void; placeholder?: string; label: string }) {
+function TextSetting({
+  value,
+  onCommit,
+  onDraftChange,
+  placeholder,
+  label,
+}: {
+  value: string;
+  onCommit: (value: string) => void;
+  onDraftChange?: (value: string) => void;
+  placeholder?: string;
+  label: string;
+}) {
   const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
+  const inputRef = useRef<HTMLInputElement>(null);
+  // Не перезаписываем текст, пока пользователь печатает: поздний ответ saveSettings не должен стирать ввод.
+  useEffect(() => {
+    if (document.activeElement !== inputRef.current) setDraft(value);
+    onDraftChange?.(document.activeElement === inputRef.current ? '' : value);
+    // onDraftChange намеренно не в зависимостях: родитель может передать новую ссылку коллбека на каждом рендере.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
   return (
     <input
+      ref={inputRef}
       className="input input-sm"
       value={draft}
       placeholder={placeholder}
       aria-label={label}
       spellCheck={false}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => { if (draft.trim() !== value.trim()) onCommit(draft.trim()); }}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        onDraftChange?.(e.target.value);
+      }}
+      onBlur={() => {
+        if (draft.trim() !== value.trim()) onCommit(draft.trim());
+        onDraftChange?.(draft);
+      }}
       onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
     />
   );
+}
+
+/** Прямой вызов отмены скачивания обновления приложения в ядре. */
+async function requestCancelAppUpdateDownload(): Promise<void> {
+  await invoke<void>('cancel_app_update_download');
 }
 
 export function SettingsPage({
@@ -173,6 +206,9 @@ export function SettingsPage({
   const [quickCommand, setQuickCommand] = useState('');
   const [probeBusy, setProbeBusy] = useState(false);
   const [probe, setProbe] = useState<ServerProbe | null>(null);
+  const [updateCancelBusy, setUpdateCancelBusy] = useState(false);
+  const serverUrlDraftRef = useRef(settings.server_url);
+  const scrollTimerRef = useRef<number | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
 
@@ -202,11 +238,25 @@ export function SettingsPage({
     api.quickCommandJson().then(setQuickCommand).catch(() => setQuickCommand(''));
   }, [tools.rustyfiles_found, appVersion]);
 
+  useEffect(() => {
+    serverUrlDraftRef.current = settings.server_url;
+  }, [settings.server_url]);
+
+  // Очищаем таймеры прокрутки при размонтировании или повторном переходе.
+  useEffect(
+    () => () => {
+      if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current);
+    },
+    [],
+  );
+
   const go = (id: SettingsSection) => {
     setSection(id);
     if (id === 'advanced') setAdvancedOpen(true);
+    if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current);
     // Ждём кадр, чтобы раскрытый блок «Для опытных пользователей» успел появиться в DOM.
-    window.setTimeout(() => {
+    scrollTimerRef.current = window.setTimeout(() => {
+      scrollTimerRef.current = null;
       sectionRefs.current[id]?.scrollIntoView({ behavior: settings.reduce_motion ? 'auto' : 'smooth', block: 'start' });
     }, 0);
   };
@@ -240,16 +290,32 @@ export function SettingsPage({
   }, [advancedOpen]);
 
   const runProbe = async () => {
+    const url = resolveProbeUrl(serverUrlDraftRef.current, settings.server_url);
     setProbeBusy(true);
     setProbe(null);
     try {
-      setProbe(await api.probeServer(settings.server_url));
+      setProbe(await api.probeServer(url));
     } catch (err) {
       setProbe({ ok: false, items: null, error: errorText(err) });
     } finally {
       setProbeBusy(false);
     }
   };
+
+  const cancelAppDownload = async () => {
+    if (updateCancelBusy) return;
+    setUpdateCancelBusy(true);
+    try {
+      await requestCancelAppUpdateDownload();
+    } catch {
+      // Если команда вернула ошибку — снимаем ожидание, отмену подтвердит событие прогресса или завершение задачи.
+      setUpdateCancelBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!updateBusy) setUpdateCancelBusy(false);
+  }, [updateBusy]);
 
   const reg = (id: SettingsSection) => (el: HTMLElement | null) => { sectionRefs.current[id] = el; };
   const update = appUpdate;
@@ -260,7 +326,9 @@ export function SettingsPage({
       ? t(lang, 'meta.generatedAt', { time: formatDate(catalogMetaTime, lang) })
       : t(lang, 'meta.fetchedAt', { time: formatDate(catalogMetaTime, lang) })
     : '';
-  const updateError = update?.error ? humanizeError(lang, update.error) : null;
+  // Отмена скачивания пользователем — нейтральный исход, а не сбой проверки обновлений.
+  const downloadCancelled = isUpdateDownloadCancelled(update?.error) || isUpdateDownloadCancelled(updateProgress.state);
+  const updateError = update?.error && !downloadCancelled ? humanizeError(lang, update.error) : null;
   const probeError = probe && !probe.ok ? humanizeError(lang, probe.error ?? '') : null;
   const updateBoxState = update?.available ? 'new' : updateError ? 'err' : 'ok';
 
@@ -580,6 +648,8 @@ export function SettingsPage({
                 <div style={{ fontWeight: 650, fontSize: 14 }} role="status" aria-live="polite">
                   {checkingUpdate
                     ? t(lang, 'settings.checking')
+                    : downloadCancelled
+                      ? t(lang, 'settings.updateCancelled')
                     : updateError
                       ? t(lang, 'settings.updateError', { error: updateError.message })
                       : update?.available
@@ -619,6 +689,16 @@ export function SettingsPage({
                   {checkingUpdate ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
                   {updateError ? t(lang, 'common.retry') : t(lang, 'settings.checkUpdate')}
                 </button>
+                {updateBusy && !updatePath && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => void cancelAppDownload()}
+                    disabled={updateCancelBusy}
+                  >
+                    {updateCancelBusy ? <Loader2 size={14} className="spin" /> : <XCircle size={14} />}{t(lang, 'settings.updateCancelDownload')}
+                  </button>
+                )}
                 {update?.available && !updatePath && (
                   <>
                     <button type="button" className="btn btn-ghost btn-sm" onClick={onShowUpdate}>{t(lang, 'catalog.details')}</button>
@@ -729,7 +809,8 @@ export function SettingsPage({
                   <div className="path-row">
                     <TextSetting
                       value={settings.server_url}
-                      onCommit={(v) => { setProbe(null); onUpdate({ server_url: v }); }}
+                      onDraftChange={(v) => { if (v) serverUrlDraftRef.current = v; }}
+                      onCommit={(v) => { serverUrlDraftRef.current = v; setProbe(null); onUpdate({ server_url: v }); }}
                       placeholder="https://utilhelp.ru"
                       label={t(lang, 'settings.serverUrl')}
                     />

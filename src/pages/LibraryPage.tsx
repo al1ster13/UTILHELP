@@ -36,11 +36,11 @@ interface LibraryPageProps {
 }
 
 function KindIcon({ kind }: { kind: string }) {
-  if (kind === 'installer') return <Package size={17} />;
-  if (kind === 'archive') return <Archive size={17} />;
-  if (kind === 'document') return <FileText size={17} />;
-  if (kind === 'image') return <FileImage size={17} />;
-  return <File size={17} />;
+  if (kind === 'installer') return <Package size={17} aria-hidden="true" />;
+  if (kind === 'archive') return <Archive size={17} aria-hidden="true" />;
+  if (kind === 'document') return <FileText size={17} aria-hidden="true" />;
+  if (kind === 'image') return <FileImage size={17} aria-hidden="true" />;
+  return <File size={17} aria-hidden="true" />;
 }
 
 export function LibraryPage({ lang, listing, override, extracting, onOpenRusty, onResetDir, onRefresh, onRun, onReveal, onExtract, onDelete, onDeleteAll }: LibraryPageProps) {
@@ -88,7 +88,7 @@ export function LibraryPage({ lang, listing, override, extracting, onOpenRusty, 
 
       <div className="toolbar">
         <div className="search-box">
-          <span className="search-icon"><Search size={15} /></span>
+          <span className="search-icon" aria-hidden="true"><Search size={15} aria-hidden="true" /></span>
           <input className="input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t(lang, 'library.search')} aria-label={t(lang, 'common.search')} data-search-input />
           {query && <button className="search-clear" onClick={() => setQuery('')} aria-label={t(lang, 'common.reset')}><X size={13} /></button>}
         </div>
@@ -109,7 +109,7 @@ export function LibraryPage({ lang, listing, override, extracting, onOpenRusty, 
 
       {listing.files.length === 0 ? (
         <div className="card empty">
-          <span className="empty-icon"><FolderDown size={26} /></span>
+          <span className="empty-icon" aria-hidden="true"><FolderDown size={26} /></span>
           <div className="empty-title">{t(lang, 'library.empty')}</div>
           <div className="empty-text">{t(lang, 'library.emptyHint')}</div>
           <div className="row" style={{ marginTop: 10 }}>
@@ -118,7 +118,7 @@ export function LibraryPage({ lang, listing, override, extracting, onOpenRusty, 
         </div>
       ) : filtered.length === 0 ? (
         <div className="card empty">
-          <span className="empty-icon"><Search size={24} /></span>
+          <span className="empty-icon" aria-hidden="true"><Search size={24} /></span>
           <div className="empty-title">{t(lang, 'common.noResults')}</div>
           <button className="btn btn-secondary btn-sm" style={{ marginTop: 8 }} onClick={() => setQuery('')}>{t(lang, 'common.reset')}</button>
         </div>
@@ -167,3 +167,4 @@ export function LibraryPage({ lang, listing, override, extracting, onOpenRusty, 
     </div>
   );
 }
+

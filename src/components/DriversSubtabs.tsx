@@ -3,12 +3,34 @@ import { Package, RefreshCw } from 'lucide-react';
 import { t } from '../lib/i18n';
 import type { Lang } from '../lib/types';
 
+type DriverSubtab = 'updater' | 'catalog';
+
 interface DriversSubtabsProps {
   lang: Lang;
-  tab: 'updater' | 'catalog';
-  onChange: (tab: 'updater' | 'catalog') => void;
+  tab: DriverSubtab;
+  onChange: (tab: DriverSubtab) => void;
   updatesCount: number;
   catalogCount: number;
+}
+
+const TAB_IDS: Record<DriverSubtab, string> = {
+  updater: 'drivers-tab-updater',
+  catalog: 'drivers-tab-catalog',
+};
+
+const PANEL_IDS: Record<DriverSubtab, string> = {
+  updater: 'drivers-panel-updater',
+  catalog: 'drivers-panel-catalog',
+};
+
+/**
+ * Подвкладки живут в условно размонтируемых страницах, поэтому ищем новую кнопку
+ * в document уже после коммита React, а не через ref старого дерева.
+ */
+function focusDriverTab(tab: DriverSubtab): void {
+  window.requestAnimationFrame(() => {
+    document.getElementById(TAB_IDS[tab])?.focus();
+  });
 }
 
 /** Переключатель подвкладок раздела «Драйверы»: центр обновлений и каталог. */
@@ -16,7 +38,7 @@ export function DriversSubtabs({ lang, tab, onChange, updatesCount, catalogCount
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
-    const next: 'updater' | 'catalog' =
+    const next: DriverSubtab =
       event.key === 'Home'
         ? 'updater'
         : event.key === 'End'
@@ -25,13 +47,13 @@ export function DriversSubtabs({ lang, tab, onChange, updatesCount, catalogCount
             ? 'catalog'
             : 'updater';
     onChange(next);
-    // Подвкладки живут в условно заменяемых страницах, поэтому фокусируем новую
-    // активную вкладку после коммита React, а не в старом DOM.
-    window.requestAnimationFrame(() => {
-      document
-        .querySelector<HTMLButtonElement>(`.drivers-subtabs [data-tab="${next}"]`)
-        ?.focus();
-    });
+    focusDriverTab(next);
+  };
+
+  // Нативная <button role="tab"> вызывает onClick и для Enter, и для Space, и для мыши.
+  const handleClick = (next: DriverSubtab) => {
+    onChange(next);
+    focusDriverTab(next);
   };
 
   return (
@@ -44,11 +66,13 @@ export function DriversSubtabs({ lang, tab, onChange, updatesCount, catalogCount
       <button
         type="button"
         role="tab"
+        id={TAB_IDS.updater}
+        aria-controls={PANEL_IDS.updater}
         data-tab="updater"
         aria-selected={tab === 'updater'}
         tabIndex={tab === 'updater' ? 0 : -1}
         className={tab === 'updater' ? 'active' : ''}
-        onClick={() => onChange('updater')}
+        onClick={() => handleClick('updater')}
       >
         <RefreshCw size={14} aria-hidden="true" />
         {t(lang, 'drivers.tabUpdates')}
@@ -57,11 +81,13 @@ export function DriversSubtabs({ lang, tab, onChange, updatesCount, catalogCount
       <button
         type="button"
         role="tab"
+        id={TAB_IDS.catalog}
+        aria-controls={PANEL_IDS.catalog}
         data-tab="catalog"
         aria-selected={tab === 'catalog'}
         tabIndex={tab === 'catalog' ? 0 : -1}
         className={tab === 'catalog' ? 'active' : ''}
-        onClick={() => onChange('catalog')}
+        onClick={() => handleClick('catalog')}
       >
         <Package size={14} aria-hidden="true" />
         {t(lang, 'drivers.tabCatalog')}
