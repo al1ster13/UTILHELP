@@ -356,6 +356,7 @@ fn needs_elevation(err: &std::io::Error) -> bool {
 }
 
 /// Строка параметров для ShellExecuteW (`runas`), без `/D=` (он передаётся последним вручную).
+#[cfg(any(windows, test))]
 fn elevated_parameters(path: &Path, install_dir: Option<&Path>) -> String {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     if ext == "msi" {
