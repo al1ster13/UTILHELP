@@ -1,13 +1,13 @@
 mod background;
 mod cli;
 mod commands;
-mod tray;
+pub mod tray;
+pub mod tray_panel;
 
 use cli::CliAction;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
-use tauri::{Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use utilhelp_core::events::AppEvent;
 use utilhelp_core::integrations::{register, rustyfiles};
 use utilhelp_core::service::AppService;
@@ -16,6 +16,12 @@ use utilhelp_core::{AppPaths, CliCommand};
 
 /// Точка входа. Разбирает CLI до запуска GUI; тяжёлые headless-режимы не создают окно.
 pub fn run() {
+    // В release включён panic = "abort": хук позволяет записать причину паники в лог
+    // до того, как процесс будет немедленно завершён.
+    std::panic::set_hook(Box::new(|info| {
+        let paths = AppPaths::discover();
+        utilhelp_core::paths::append_log(&paths, &format!("panic: {info}"));
+    }));
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     // Флаг тихого старта (используется автозапуском и установщиком): окно остаётся скрытым в трее.
     let start_minimized = raw_args
@@ -115,6 +121,16 @@ fn command_from_args(args: &[String]) -> CliCommand {
     }
 }
 
+/// Доставляет CLI-команду фронтенду: сохраняет её в `pending_cli` (заберёт при bootstrap,
+/// если подписка на события ещё не готова) и сразу шлёт `CliCommand` событием.
+/// `handle_cli` снимает команду из `pending_cli` при обработке, поэтому дубля не будет.
+pub(crate) fn deliver_cli_command(app: &AppHandle, service: &Arc<AppService>, command: CliCommand) {
+    if !matches!(command, CliCommand::Show) {
+        service.set_pending_cli(command.clone());
+    }
+    let _ = app.emit("utilhelp://event", AppEvent::CliCommand { command });
+}
+
 fn run_gui(initial: Option<CliCommand>, start_minimized: bool) {
     let initial_for_setup = initial.clone();
     let builder = tauri::Builder::default()
@@ -125,13 +141,9 @@ fn run_gui(initial: Option<CliCommand>, start_minimized: bool) {
                 .iter()
                 .any(|arg| matches!(arg.as_str(), "--minimized" | "--background"));
             let command = command_from_args(&args);
-            // Сохраняем команду в pending_cli: если фронтенд ещё не подписан на события,
-            // он заберёт её при bootstrap. Обработанная команда снимается из очереди в handle_cli.
             if let Some(state) = app.try_state::<Arc<AppService>>() {
                 let service = state.inner().clone();
-                if !matches!(command, CliCommand::Show) {
-                    service.set_pending_cli(command.clone());
-                }
+                deliver_cli_command(app, &service, command.clone());
                 if matches!(command, CliCommand::Open { .. }) {
                     // --open фронтенд не обрабатывает: открываем путь сразу в ядре.
                     let open_command = command.clone();
@@ -139,8 +151,9 @@ fn run_gui(initial: Option<CliCommand>, start_minimized: bool) {
                         let _ = service.handle_cli(open_command).await;
                     });
                 }
+            } else {
+                let _ = app.emit("utilhelp://event", AppEvent::CliCommand { command: command.clone() });
             }
-            let _ = app.emit("utilhelp://event", AppEvent::CliCommand { command: command.clone() });
             // Повторный тихий запуск (например, автозапуск) не должен выдёргивать окно из трея.
             if start_minimized && matches!(command, CliCommand::Show) {
                 return;
@@ -155,6 +168,9 @@ fn run_gui(initial: Option<CliCommand>, start_minimized: bool) {
 
             // Системный трей, перехват закрытия в трей и фоновая проверка обновлений.
             tray::setup(app, &service)?;
+            tray_panel::setup_state(app);
+            // Создаём скрытое окно панели заранее в setup: по клику в трее `.build()` не вызываем.
+            tray_panel::init(&handle)?;
             tray::setup_window_events(&handle, service.clone());
             background::spawn_scheduler(handle.clone(), service.clone());
 
@@ -202,131 +218,8 @@ fn run_gui(initial: Option<CliCommand>, start_minimized: bool) {
                 }
             }
 
-            // Фоновые стартовые задачи запускаются независимо друг от друга:
-            // новости и проверка обновлений не ждут сканирования и Auto-Discovery.
-            let periodic = service.clone();
-            let catalog_periodic = service.clone();
-            let startup_scan = service.clone();
-            tauri::async_runtime::spawn(async move {
-                let settings = startup_scan.settings.read().clone();
-                let _ = startup_scan.refresh_tools().await;
-
-                if settings.auto_scan {
-                    let need_scan = {
-                        let scan = startup_scan.scan.read();
-                        if scan.scanned_at.is_empty() {
-                            true
-                        } else {
-                            utilhelp_core::util::parse_iso_age_hours(&scan.scanned_at)
-                                .map(|hours| hours * 60.0 >= settings.scan_interval_minutes as f64)
-                                .unwrap_or(true)
-                        }
-                    };
-                    if need_scan {
-                        let _ = startup_scan.scan_system().await;
-                    }
-                }
-            });
-
-            let startup_catalog = service.clone();
-            tauri::async_runtime::spawn(async move {
-                let settings = startup_catalog.settings.read().clone();
-                if settings.auto_catalog_refresh {
-                    // Перечитываем каталог (ETag/кэш) и один раз разрешаем
-                    // новые/изменившиеся/протухшие карточки; свежие снимки не трогаем.
-                    let _ = startup_catalog.refresh_catalog(false, None).await;
-                }
-            });
-
-            let startup_news = service.clone();
-            tauri::async_runtime::spawn(async move {
-                let _ = startup_news.fetch_news(false).await;
-            });
-
-            let startup_update = service.clone();
-            tauri::async_runtime::spawn(async move {
-                if startup_update.settings.read().auto_check_updates {
-                    let _ = startup_update.check_app_update().await;
-                }
-            });
-
-            // Периодический автоскан во время работы приложения.
-            // Проверяем раз в минуту, чтобы изменения настроек (интервал, вкл/выкл) применялись без перезапуска.
-            tauri::async_runtime::spawn(async move {
-                loop {
-                    tokio::time::sleep(Duration::from_secs(60)).await;
-                    let settings = periodic.settings.read().clone();
-                    if !settings.auto_scan {
-                        continue;
-                    }
-                    let due = {
-                        let scan = periodic.scan.read();
-                        if scan.scanned_at.is_empty() {
-                            true
-                        } else {
-                            utilhelp_core::util::parse_iso_age_hours(&scan.scanned_at)
-                                .map(|hours| hours * 60.0 >= settings.scan_interval_minutes as f64)
-                                .unwrap_or(true)
-                        }
-                    };
-                    if due {
-                        let _ = periodic.scan_system().await;
-                    }
-                }
-            });
-
-            // Фоновый опрос сервера: проверка новых/изменившихся карточек раз в 15 минут
-            // (по ETag) и полная проверка каталога раз в catalog_ttl_hours часов.
-            // Первую проверку выполняет стартовая задача выше, поэтому таймеры стартуют с now.
-            tauri::async_runtime::spawn(async move {
-                const TICK: Duration = Duration::from_secs(60);
-                const POLL_INTERVAL: Duration = Duration::from_secs(15 * 60);
-                let mut last_poll = Instant::now();
-                let mut last_full = Instant::now();
-                // Изменившиеся id, не разрешённые из-за busy при гонке с ручным обновлением.
-                let mut pending_changed: Vec<String> = Vec::new();
-                loop {
-                    tokio::time::sleep(TICK).await;
-                    let settings = catalog_periodic.settings.read().clone();
-                    if !settings.auto_catalog_refresh {
-                        continue;
-                    }
-                    // Если обновление уже идёт (стартовая задача, ручной запуск), пропускаем тик целиком:
-                    // иначе reload применит каталог, а resolve получит ошибку busy и изменившиеся id потеряются.
-                    if catalog_periodic.is_refreshing() {
-                        continue;
-                    }
-                    if !pending_changed.is_empty()
-                        && catalog_periodic
-                            .refresh_catalog(true, Some(pending_changed.clone()))
-                            .await
-                            .is_ok()
-                    {
-                        pending_changed.clear();
-                    }
-                    if last_poll.elapsed() >= POLL_INTERVAL {
-                        let changed = catalog_periodic.reload_remote_catalog(true).await;
-                        if !changed.is_empty()
-                            && catalog_periodic.refresh_catalog(true, Some(changed.clone())).await.is_err()
-                        {
-                            // Ошибка busy: сохраняем id и повторим resolve на следующем тике.
-                            for id in changed {
-                                if !pending_changed.contains(&id) {
-                                    pending_changed.push(id);
-                                }
-                            }
-                        }
-                        last_poll = Instant::now();
-                    }
-                    let full_interval = Duration::from_secs(settings.catalog_ttl_hours as u64 * 3600);
-                    if last_full.elapsed() >= full_interval {
-                        // При гонке с ручным обновлением busy-ошибка не сдвигает last_full: повторим на следующем тике.
-                        if catalog_periodic.refresh_catalog(false, None).await.is_ok() {
-                            last_full = Instant::now();
-                        }
-                    }
-                }
-            });
+            // Фоновые стартовые задачи запускаются независимо друг от друга и не держат setup.
+            background::spawn_startup_tasks(&handle, service.clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -335,6 +228,7 @@ fn run_gui(initial: Option<CliCommand>, start_minimized: bool) {
             commands::resolve_item,
             commands::scan_system,
             commands::scan_driver_updates,
+            commands::cancel_driver_update,
             commands::start_driver_update,
             commands::download_item,
             commands::download_url,
@@ -362,6 +256,7 @@ fn run_gui(initial: Option<CliCommand>, start_minimized: bool) {
             commands::fetch_news,
             commands::check_app_update,
             commands::download_app_update,
+            commands::cancel_app_update_download,
             commands::install_app_update,
             commands::register_external_tool,
             commands::unregister_external_tool,
@@ -373,6 +268,12 @@ fn run_gui(initial: Option<CliCommand>, start_minimized: bool) {
             commands::window_toggle_maximize,
             commands::window_close,
             commands::set_window_theme,
+            commands::tray_panel_present,
+            commands::tray_panel_close,
+            commands::tray_panel_open_main,
+            commands::tray_panel_open_drivers,
+            commands::tray_panel_quit,
+            commands::tray_check_updates,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

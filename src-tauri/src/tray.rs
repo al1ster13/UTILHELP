@@ -1,83 +1,43 @@
-//! Системный трей: иконка, контекстное меню, скрытие окна в трей и возврат на передний план.
+//! Системный трей: иконка, собственная панель по правому клику, открытие главного окна по левому.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use utilhelp_core::events::AppEvent;
-use utilhelp_core::paths::append_log;
 use utilhelp_core::service::AppService;
 use utilhelp_core::settings::AppSettings;
 
-/// Состояние трея: пункты меню для смены языка/чекбокса и флаг настоящего выхода.
+/// Состояние трея: флаг настоящего выхода (для окна, самообновления и пункта «Выход» панели).
 pub struct TrayState {
-    pub open: MenuItem<tauri::Wry>,
-    pub check_now: MenuItem<tauri::Wry>,
-    pub autostart: CheckMenuItem<tauri::Wry>,
-    pub quit: MenuItem<tauri::Wry>,
     pub exiting: AtomicBool,
 }
 
-fn texts(lang: &str) -> (&'static str, &'static str, &'static str, &'static str) {
-    if lang == "en" {
-        ("Open main window", "Check for updates now", "Start with Windows", "Quit")
-    } else {
-        ("Открыть главное окно", "Проверить обновления сейчас", "Запускать вместе с Windows", "Выход")
-    }
-}
-
-/// Создаёт иконку трея и контекстное меню.
-pub fn setup(app: &tauri::App, service: &Arc<AppService>) -> tauri::Result<()> {
-    let settings = service.settings.read().clone();
-    let (t_open, t_check, t_auto, t_quit) = texts(&settings.language);
-
-    let open = MenuItem::with_id(app, "open", t_open, true, None::<&str>)?;
-    let check_now = MenuItem::with_id(app, "check_now", t_check, true, None::<&str>)?;
-    let autostart = CheckMenuItem::with_id(app, "autostart", t_auto, true, settings.autostart, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", t_quit, true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &check_now, &autostart, &quit])?;
-
+/// Создаёт иконку трея. Нативное меню не привязываем: по правому клику показываем свою панель.
+pub fn setup(app: &tauri::App, _service: &Arc<AppService>) -> tauri::Result<()> {
     app.manage(TrayState {
-        open,
-        check_now,
-        autostart,
-        quit,
         exiting: AtomicBool::new(false),
     });
 
     let mut builder = TrayIconBuilder::with_id("main-tray")
         .tooltip("UTILHELP")
-        .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "open" => show_main_window(app),
-            "check_now" => {
-                if let Some(service) = app.try_state::<Arc<AppService>>() {
-                    let service = service.inner().clone();
-                    let handle = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        crate::background::run_update_check(handle, service, true).await;
-                    });
-                }
-            }
-            "autostart" => toggle_autostart(app),
-            "quit" => {
-                if let Some(state) = app.try_state::<TrayState>() {
-                    state.exiting.store(true, Ordering::SeqCst);
-                }
-                app.exit(0);
-            }
-            _ => {}
-        })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
-                button: MouseButton::Left,
+                position,
+                rect,
+                button,
                 button_state: MouseButtonState::Up,
                 ..
             } = event
             {
-                show_main_window(tray.app_handle());
+                match button {
+                    MouseButton::Left => show_main_window(tray.app_handle()),
+                    MouseButton::Right => {
+                        crate::tray_panel::toggle_from_tray(tray.app_handle(), position, rect)
+                    }
+                    _ => {}
+                }
             }
         });
 
@@ -88,50 +48,22 @@ pub fn setup(app: &tauri::App, service: &Arc<AppService>) -> tauri::Result<()> {
     Ok(())
 }
 
-fn toggle_autostart(app: &AppHandle) {
-    let Some(service) = app.try_state::<Arc<AppService>>() else {
-        return;
-    };
-    let service = service.inner().clone();
-    let enabled = !service.settings.read().autostart;
-    match service.set_autostart(enabled) {
-        Ok(saved) => {
-            if let Some(state) = app.try_state::<TrayState>() {
-                let _ = state.autostart.set_checked(saved.autostart);
-            }
-        }
-        Err(err) => {
-            append_log(&service.paths, &format!("autostart toggle failed: {err}"));
-            if let Some(state) = app.try_state::<TrayState>() {
-                let _ = state.autostart.set_checked(service.settings.read().autostart);
-            }
-            let _ = app.emit(
-                "utilhelp://event",
-                AppEvent::Toast {
-                    level: "error".to_string(),
-                    title: if service.settings.read().language == "en" { "Autostart".to_string() } else { "Автозапуск".to_string() },
-                    message: err.to_string(),
-                },
-            );
-        }
-    }
+/// Сообщает панели трея об изменении настроек (язык, тема, автозапуск).
+pub fn notify_settings(app: &AppHandle, settings: &AppSettings) {
+    let _ = app.emit(crate::tray_panel::SETTINGS_EVENT, settings.clone());
 }
 
-/// Обновляет подписи меню трея после смены языка и состояние чекбокса автозапуска.
-pub fn sync_menu(app: &AppHandle, settings: &AppSettings) {
-    let Some(state) = app.try_state::<TrayState>() else {
-        return;
-    };
-    let (t_open, t_check, t_auto, t_quit) = texts(&settings.language);
-    let _ = state.open.set_text(t_open);
-    let _ = state.check_now.set_text(t_check);
-    let _ = state.autostart.set_text(t_auto);
-    let _ = state.quit.set_text(t_quit);
-    let _ = state.autostart.set_checked(settings.autostart);
+/// Немедленный выход без перехвата закрытия окна в трей.
+pub fn quit_app(app: &AppHandle) {
+    if let Some(state) = app.try_state::<TrayState>() {
+        state.exiting.store(true, Ordering::SeqCst);
+    }
+    app.exit(0);
 }
 
 /// Показывает главное окно, разворачивает его из свёрнутого состояния и фокусирует.
 pub fn show_main_window(app: &AppHandle) {
+    crate::tray_panel::hide_panel(app);
     if let Some(window) = app.get_webview_window("main") {
         // Сначала показываем, затем разворачиваем: если окно было скрыто в свёрнутом
         // состоянии, один только unminimize не возвращает его на экран.
@@ -149,21 +81,34 @@ pub fn setup_window_events(app: &AppHandle, service: Arc<AppService>) {
     };
     let win = window.clone();
     let svc = service;
-    window.on_window_event(move |event| match event {
-        WindowEvent::CloseRequested { api, .. } => {
-            let exiting = win
-                .app_handle()
-                .try_state::<TrayState>()
-                .map(|state| state.exiting.load(Ordering::SeqCst))
-                .unwrap_or(false);
-            if exiting {
-                return;
-            }
-            if svc.settings.read().close_to_tray {
-                api.prevent_close();
-                let _ = win.hide();
-            }
+    window.on_window_event(move |event| if let WindowEvent::CloseRequested { api, .. } = event {
+        let exiting = win
+            .app_handle()
+            .try_state::<TrayState>()
+            .map(|state| state.exiting.load(Ordering::SeqCst))
+            .unwrap_or(false);
+        if exiting {
+            return;
         }
-        _ => {}
+        // Во время пакетной установки драйверов не сворачиваем окно в трей и не закрываем его.
+        if svc.is_driver_job_running() {
+            api.prevent_close();
+            let en = svc.settings.read().language == "en";
+            svc.bus.emit(AppEvent::Notice {
+                title: if en { "Driver update running".into() } else { "Установка драйверов".into() },
+                message: if en {
+                    "Wait for driver updates to finish before closing or hiding the window.".into()
+                } else {
+                    "Дождитесь завершения установки драйверов перед закрытием или скрытием окна.".into()
+                },
+            });
+            return;
+        }
+        if svc.settings.read().close_to_tray {
+            api.prevent_close();
+            let _ = win.hide();
+        }
+        // Без «закрывать в трей» закрытие главного окна завершает приложение.
+        // Окно панели трея не уничтожаем: ленивое создание запрещено (дедлок WebView2).
     });
 }

@@ -15,6 +15,34 @@ fn to_err<E: std::fmt::Display>(err: E) -> String {
     err.to_string()
 }
 
+fn is_en(service: &AppService) -> bool {
+    service.settings.read().language == "en"
+}
+
+fn ensure_main_window(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() == "main" {
+        Ok(())
+    } else {
+        Err("Команда доступна только из главного окна".to_string())
+    }
+}
+
+fn ensure_panel_window_label(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() == crate::tray_panel::TRAY_PANEL_LABEL {
+        Ok(())
+    } else {
+        Err("Команда доступна только из панели трея".to_string())
+    }
+}
+
+fn ensure_panel_or_main_window(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() == "main" || window.label() == crate::tray_panel::TRAY_PANEL_LABEL {
+        Ok(())
+    } else {
+        Err("Команда недоступна для этого окна".to_string())
+    }
+}
+
 pub(crate) fn apply_backdrop(window: &WebviewWindow, theme: &str, backdrop: &str, mica: bool) {
     #[cfg(target_os = "windows")]
     {
@@ -94,6 +122,12 @@ pub async fn scan_driver_updates(service: Svc<'_>) -> Result<DriverScanReport, S
 }
 
 #[tauri::command]
+pub fn cancel_driver_update(window: tauri::WebviewWindow, service: Svc<'_>) -> Result<bool, String> {
+    ensure_panel_or_main_window(&window)?;
+    Ok(service.cancel_driver_update_job())
+}
+
+#[tauri::command]
 pub async fn start_driver_update(service: Svc<'_>, ids: Vec<String>) -> Result<DriverUpdateJob, String> {
     let service = service.inner().clone();
     service.start_driver_update(ids).await.map_err(to_err)
@@ -106,8 +140,12 @@ pub async fn download_item(service: Svc<'_>, id: String) -> Result<DownloadStart
 }
 
 #[tauri::command]
-pub fn download_url(service: Svc<'_>, url: String) -> Result<DownloadJobView, String> {
-    service.download_url(&url, None).map_err(to_err)
+pub async fn download_url(service: Svc<'_>, url: String) -> Result<DownloadJobView, String> {
+    let service = service.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.download_url(&url, None))
+        .await
+        .map_err(to_err)?
+        .map_err(to_err)
 }
 
 #[tauri::command]
@@ -134,12 +172,25 @@ pub async fn library_list(service: Svc<'_>) -> Result<LibraryListing, String> {
 }
 
 #[tauri::command]
-pub fn library_delete(service: Svc<'_>, filename: String) -> Result<LibraryListing, String> {
-    service.library_delete(&filename).map_err(to_err)
+pub async fn library_delete(
+    window: WebviewWindow,
+    service: Svc<'_>,
+    filename: String,
+) -> Result<LibraryListing, String> {
+    ensure_main_window(&window)?;
+    let service = service.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.library_delete(&filename))
+        .await
+        .map_err(to_err)?
+        .map_err(to_err)
 }
 
 #[tauri::command]
-pub async fn library_delete_all(service: Svc<'_>) -> Result<LibraryListing, String> {
+pub async fn library_delete_all(
+    window: WebviewWindow,
+    service: Svc<'_>,
+) -> Result<LibraryListing, String> {
+    ensure_main_window(&window)?;
     let service = service.inner().clone();
     tauri::async_runtime::spawn_blocking(move || service.library_delete_all())
         .await
@@ -148,17 +199,35 @@ pub async fn library_delete_all(service: Svc<'_>) -> Result<LibraryListing, Stri
 }
 
 #[tauri::command]
-pub fn library_open(service: Svc<'_>, filename: String) -> Result<(), String> {
-    service.library_open(&filename).map_err(to_err)
+pub async fn library_open(
+    window: WebviewWindow,
+    service: Svc<'_>,
+    filename: String,
+) -> Result<(), String> {
+    ensure_main_window(&window)?;
+    let service = service.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.library_open(&filename))
+        .await
+        .map_err(to_err)?
+        .map_err(to_err)
 }
 
 #[tauri::command]
-pub fn library_reveal(service: Svc<'_>, filename: String) -> Result<bool, String> {
-    service.library_reveal(&filename).map_err(to_err)
+pub async fn library_reveal(service: Svc<'_>, filename: String) -> Result<bool, String> {
+    let service = service.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.library_reveal(&filename))
+        .await
+        .map_err(to_err)?
+        .map_err(to_err)
 }
 
 #[tauri::command]
-pub async fn library_extract(service: Svc<'_>, filename: String) -> Result<String, String> {
+pub async fn library_extract(
+    window: WebviewWindow,
+    service: Svc<'_>,
+    filename: String,
+) -> Result<String, String> {
+    ensure_main_window(&window)?;
     let service = service.inner().clone();
     // Распаковка архива — тяжёлая операция: не блокируем главный поток окна.
     tauri::async_runtime::spawn_blocking(move || service.library_extract(&filename))
@@ -169,8 +238,12 @@ pub async fn library_extract(service: Svc<'_>, filename: String) -> Result<Strin
 }
 
 #[tauri::command]
-pub fn library_set_dir(service: Svc<'_>, dir: Option<String>) -> Result<LibraryListing, String> {
-    service.library_set_dir(dir).map_err(to_err)
+pub async fn library_set_dir(service: Svc<'_>, dir: Option<String>) -> Result<LibraryListing, String> {
+    let service = service.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.library_set_dir(dir))
+        .await
+        .map_err(to_err)?
+        .map_err(to_err)
 }
 
 #[tauri::command]
@@ -198,15 +271,97 @@ pub async fn save_settings(app: AppHandle, service: Svc<'_>, settings: AppSettin
             let _ = svc.reload_for_url_change().await;
         });
     }
-    crate::tray::sync_menu(&app, &saved);
+    crate::tray::notify_settings(&app, &saved);
     Ok(saved)
 }
 
 #[tauri::command]
-pub fn set_autostart(app: AppHandle, service: Svc<'_>, enabled: bool) -> Result<AppSettings, String> {
-    let saved = service.inner().set_autostart(enabled).map_err(to_err)?;
-    crate::tray::sync_menu(&app, &saved);
+pub async fn set_autostart(app: AppHandle, service: Svc<'_>, enabled: bool) -> Result<AppSettings, String> {
+    if enabled && utilhelp_core::autostart::is_dev_executable() {
+        return Err(if is_en(&service) {
+            "Autostart cannot be enabled from a development build: it would overwrite the installed copy's startup entry. Use the installed UTILHELP.".into()
+        } else {
+            "Нельзя включить автозапуск из сборки в папке target: это перезапишет автозагрузку установленной копии UTILHELP.".into()
+        });
+    }
+    let service = service.inner().clone();
+    let saved = tauri::async_runtime::spawn_blocking(move || service.set_autostart(enabled))
+        .await
+        .map_err(to_err)?
+        .map_err(to_err)?;
+    crate::tray::notify_settings(&app, &saved);
     Ok(saved)
+}
+
+// ===== Панель трея =====
+
+#[tauri::command]
+pub fn tray_panel_present(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
+    ensure_panel_window_label(&window)?;
+    crate::tray_panel::present(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn tray_panel_close(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
+    ensure_panel_window_label(&window)?;
+    crate::tray_panel::hide_panel(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn tray_panel_open_main(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
+    ensure_panel_or_main_window(&window)?;
+    crate::tray::show_main_window(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn tray_panel_open_drivers(
+    window: WebviewWindow,
+    app: AppHandle,
+    service: Svc<'_>,
+) -> Result<(), String> {
+    ensure_panel_or_main_window(&window)?;
+    crate::tray::show_main_window(&app);
+    crate::deliver_cli_command(&app, &service.inner().clone(), CliCommand::OpenDriverUpdater);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn tray_panel_quit(window: WebviewWindow, app: AppHandle, service: Svc<'_>) -> Result<(), String> {
+    ensure_panel_or_main_window(&window)?;
+    if service.is_driver_job_running() {
+        return Err(if is_en(&service) {
+            "Driver updates are still running. Please wait for them to finish before quitting.".to_string()
+        } else {
+            "Обновление драйверов ещё выполняется. Дождитесь завершения перед выходом.".to_string()
+        });
+    }
+    crate::tray_panel::hide_panel(&app);
+    crate::tray::quit_app(&app);
+    Ok(())
+}
+
+/// Результат ручной проверки обновлений из панели трея.
+#[derive(serde::Serialize)]
+pub struct TrayCheckResult {
+    pub found: usize,
+    pub status: String,
+}
+
+#[tauri::command]
+pub async fn tray_check_updates(
+    window: WebviewWindow,
+    app: AppHandle,
+    service: Svc<'_>,
+) -> Result<TrayCheckResult, String> {
+    ensure_panel_or_main_window(&window)?;
+    let outcome = crate::background::run_update_check(app, service.inner().clone(), true).await;
+    Ok(TrayCheckResult {
+        found: outcome.found,
+        status: outcome.status.to_string(),
+    })
 }
 
 #[tauri::command]
@@ -238,11 +393,10 @@ pub async fn pick_file(start: Option<String>, filter_name: Option<String>, exten
         if let Some(dir) = start {
             let path = PathBuf::from(dir);
             let dir = if path.is_dir() { Some(path) } else { path.parent().map(|p| p.to_path_buf()) };
-            if let Some(dir) = dir {
-                if dir.is_dir() {
+            if let Some(dir) = dir
+                && dir.is_dir() {
                     dialog = dialog.set_directory(dir);
                 }
-            }
         }
         if !extensions.is_empty() {
             let name = filter_name.unwrap_or_else(|| "Программа".to_string());
@@ -269,8 +423,12 @@ pub async fn open_folder_in_rustyfiles(service: Svc<'_>, path: Option<String>) -
 }
 
 #[tauri::command]
-pub fn open_install_dir(service: Svc<'_>, id: String) -> Result<bool, String> {
-    service.open_install_dir(&id).map_err(to_err)
+pub async fn open_install_dir(service: Svc<'_>, id: String) -> Result<bool, String> {
+    let service = service.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.open_install_dir(&id))
+        .await
+        .map_err(to_err)?
+        .map_err(to_err)
 }
 
 #[tauri::command]
@@ -304,31 +462,61 @@ pub async fn check_app_update(service: Svc<'_>) -> Result<AppUpdateInfo, String>
 }
 
 #[tauri::command]
-pub async fn download_app_update(service: Svc<'_>) -> Result<String, String> {
+pub fn cancel_app_update_download(window: WebviewWindow, service: Svc<'_>) -> Result<(), String> {
+    ensure_main_window(&window)?;
+    service.cancel_app_update_download();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn download_app_update(window: WebviewWindow, service: Svc<'_>) -> Result<String, String> {
+    ensure_main_window(&window)?;
     let service = service.inner().clone();
     service.download_app_update().await.map(|p| p.to_string_lossy().to_string()).map_err(to_err)
 }
 
 #[tauri::command]
-pub async fn install_app_update(service: Svc<'_>, app: AppHandle, path: String) -> Result<(), String> {
+pub async fn install_app_update(
+    window: WebviewWindow,
+    service: Svc<'_>,
+    app: AppHandle,
+    path: String,
+) -> Result<(), String> {
+    ensure_main_window(&window)?;
+    if service.is_driver_job_running() {
+        return Err(if is_en(&service) {
+            "Driver updates are still running. Please wait for them to finish before updating UTILHELP.".to_string()
+        } else {
+            "Дождитесь завершения установки драйверов перед обновлением UTILHELP".to_string()
+        });
+    }
     let service = service.inner().clone();
     // Проверка SHA-256 читает установщик с диска — выполняем вне главного потока.
     tauri::async_runtime::spawn_blocking(move || service.install_app_update(&path))
         .await
         .map_err(to_err)?
         .map_err(to_err)?;
-    app.exit(0);
+    // Не перехватываем закрытие окна в трей при самообновлении.
+    crate::tray::quit_app(&app);
     Ok(())
 }
 
 #[tauri::command]
-pub fn register_external_tool(service: Svc<'_>) -> Result<ToolsStatus, String> {
-    service.register_external_tool().map_err(to_err)
+pub async fn register_external_tool(service: Svc<'_>) -> Result<ToolsStatus, String> {
+    let service = service.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.register_external_tool())
+        .await
+        .map_err(to_err)?
+        .map_err(to_err)
 }
 
 #[tauri::command]
-pub fn unregister_external_tool(service: Svc<'_>) -> Result<ToolsStatus, String> {
-    service.unregister_external_tool().map_err(to_err)
+pub async fn unregister_external_tool(service: Svc<'_>) -> Result<ToolsStatus, String> {
+    let service = service.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.unregister_external_tool())
+        .await
+        .map_err(to_err)?
+        .map_err(to_err)
 }
 
 #[tauri::command]
@@ -337,13 +525,21 @@ pub fn quick_command_json(service: Svc<'_>) -> String {
 }
 
 #[tauri::command]
-pub fn open_url(service: Svc<'_>, url: String) -> Result<(), String> {
-    service.open_url(&url).map_err(to_err)
+pub async fn open_url(service: Svc<'_>, url: String) -> Result<(), String> {
+    let service = service.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.open_url(&url))
+        .await
+        .map_err(to_err)?
+        .map_err(to_err)
 }
 
 #[tauri::command]
-pub fn open_path(service: Svc<'_>, path: String) -> Result<(), String> {
-    service.open_path(&path).map_err(to_err)
+pub async fn open_path(service: Svc<'_>, path: String) -> Result<(), String> {
+    let service = service.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.open_path(&path))
+        .await
+        .map_err(to_err)?
+        .map_err(to_err)
 }
 
 #[tauri::command]
