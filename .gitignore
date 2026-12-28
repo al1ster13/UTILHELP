@@ -20,6 +20,7 @@ target-build/
 /admin/
 /crates/utilhelp-server/
 /deploy/
+/landing/
 /docs/
 /.dockerignore
 *.md
@@ -31,4 +32,3 @@ target-build/
 !SUPPORT.md
 !.github/
 !.github/**
-/landing/README.md
