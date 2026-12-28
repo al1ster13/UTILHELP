@@ -2,7 +2,7 @@ use crate::discovery::cache::build_download_client;
 use crate::error::{Result, UtilError};
 use crate::events::{AppEvent, DownloadJobView, EventBus};
 use crate::library::{self, is_installer_filename, list_library, meta_for_download};
-use crate::util::{normalize_sha256, sanitize_filename, unique_path, validate_http_url};
+use crate::util::{normalize_sha256, sanitize_filename, unique_path, validate_https_download_url};
 use futures_util::StreamExt;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -63,6 +63,7 @@ struct Job {
     resume: Notify,
     cancel: CancellationToken,
     started: AtomicBool,
+    running: AtomicBool,
     request: DownloadRequest,
     final_path: Mutex<PathBuf>,
     partial_path: Mutex<PathBuf>,
@@ -151,19 +152,80 @@ pub struct DownloadManager {
     jobs: Arc<Mutex<HashMap<String, Arc<Job>>>>,
     order: Arc<Mutex<Vec<String>>>,
     semaphore: Arc<Semaphore>,
+    permit_state: Arc<Mutex<PermitState>>,
     counter: Arc<AtomicU64>,
+}
+
+#[derive(Debug)]
+struct PermitState {
+    limit: usize,
+    /// Число пермитов, которые нужно ещё забрать (если при уменьшении лимита они были заняты).
+    debt: usize,
+}
+
+/// Пермит семафора, который при освобождении дополнительно списывает накопленный долг.
+struct ManagedPermit {
+    permit: Option<tokio::sync::OwnedSemaphorePermit>,
+    state: Arc<Mutex<PermitState>>,
+}
+
+impl Drop for ManagedPermit {
+    fn drop(&mut self) {
+        if let Some(permit) = self.permit.take() {
+            let mut state = self.state.lock();
+            if state.debt > 0 {
+                // Погашаем долг этим пермитом без возврата его в общий пул (без окна гонки).
+                permit.forget();
+                state.debt -= 1;
+            } else {
+                drop(permit);
+            }
+        }
+    }
+}
+
+fn drain_permit_debt(semaphore: &Semaphore, state: &Mutex<PermitState>) {
+    let mut state = state.lock();
+    if state.debt > 0 {
+        let removed = semaphore.forget_permits(state.debt);
+        state.debt -= removed;
+    }
 }
 
 impl DownloadManager {
     pub fn new(bus: EventBus, max_concurrent: usize) -> Self {
+        let limit = max_concurrent.clamp(1, 4);
         Self {
             client: build_download_client(),
             bus,
             jobs: Arc::new(Mutex::new(HashMap::new())),
             order: Arc::new(Mutex::new(Vec::new())),
-            semaphore: Arc::new(Semaphore::new(max_concurrent.clamp(1, 4))),
+            semaphore: Arc::new(Semaphore::new(limit)),
+            permit_state: Arc::new(Mutex::new(PermitState { limit, debt: 0 })),
             counter: Arc::new(AtomicU64::new(1)),
         }
+    }
+
+    /// Меняет лимит одновременных загрузок на лету (1..=4).
+    pub fn set_max_concurrent(&self, max_concurrent: usize) {
+        let new_limit = max_concurrent.clamp(1, 4);
+        // drain_permit_debt берёт тот же мьютекс — вызываем ДО основной блокировки, иначе дедлок.
+        drain_permit_debt(&self.semaphore, &self.permit_state);
+        let mut state = self.permit_state.lock();
+        if new_limit > state.limit {
+            let diff = new_limit - state.limit;
+            let cancel_debt = diff.min(state.debt);
+            state.debt -= cancel_debt;
+            let to_add = diff - cancel_debt;
+            if to_add > 0 {
+                self.semaphore.add_permits(to_add);
+            }
+        } else if new_limit < state.limit {
+            let diff = state.limit - new_limit;
+            let removed = self.semaphore.forget_permits(diff);
+            state.debt += diff - removed;
+        }
+        state.limit = new_limit;
     }
 
     pub fn list(&self) -> Vec<DownloadJobView> {
@@ -197,7 +259,7 @@ impl DownloadManager {
 
     /// Запустить загрузку. Задание становится в очередь и сразу возвращает представление для UI.
     pub fn start(&self, mut request: DownloadRequest) -> Result<DownloadJobView> {
-        validate_http_url(&request.url)?;
+        validate_https_download_url(&request.url)?;
         // Хеш нормализуем сразу: он же служит разрешением на автоустановку.
         if let Some(raw) = request.sha256.clone() {
             request.sha256 = Some(
@@ -257,6 +319,7 @@ impl DownloadManager {
                 resume: Notify::new(),
                 cancel: CancellationToken::new(),
                 started: AtomicBool::new(false),
+                running: AtomicBool::new(false),
                 request,
                 final_path: Mutex::new(final_path),
                 partial_path: Mutex::new(partial_path),
@@ -303,6 +366,10 @@ impl DownloadManager {
             job.paused.store(false, Ordering::SeqCst);
             if v.state == "error" {
                 // Ошибка (обрыв, неполный файл) — перезапускаем задачу с докачкой по .uhpart.
+                // Если старый run_job ещё не сбросил running, новый запуск просто пропустится guard'ом.
+                if job.running.load(Ordering::SeqCst) {
+                    return Some(v.clone());
+                }
                 job.started.store(false, Ordering::SeqCst);
                 v.state = "queued".to_string();
                 v.speed_bps = 0;
@@ -329,9 +396,26 @@ impl DownloadManager {
 
     pub fn cancel(&self, id: &str) -> Option<DownloadJobView> {
         let job = self.jobs.lock().get(id).cloned()?;
+        {
+            let v = job.view.lock();
+            if matches!(v.state.as_str(), "completed" | "cancelled") {
+                return Some(v.clone());
+            }
+        }
         job.cancel.cancel();
         job.resume.notify_one();
-        let view = job.view.lock().clone();
+        // Для уже упавшего задания run_job больше не завершится: переводим в cancelled сами.
+        let view = {
+            let mut v = job.view.lock();
+            if v.state == "error" {
+                v.state = "cancelled".to_string();
+                v.error = None;
+                v.speed_bps = 0;
+                v.eta_sec = None;
+            }
+            v.clone()
+        };
+        self.bus.emit(AppEvent::DownloadState { job: view.clone() });
         Some(view)
     }
 
@@ -353,13 +437,31 @@ impl DownloadManager {
 
     async fn run_job(&self, id: String) {
         let Some(job) = self.job(&id) else { return };
+        if !job
+            .running
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            return;
+        }
+        struct RunningGuard(Arc<Job>);
+        impl Drop for RunningGuard {
+            fn drop(&mut self) {
+                self.0.running.store(false, Ordering::SeqCst);
+            }
+        }
+        let running_guard = RunningGuard(job.clone());
         let cancel = job.cancel.clone();
         let permit = tokio::select! {
             permit = self.semaphore.clone().acquire_owned() => match permit {
-                Ok(p) => p,
+                Ok(p) => ManagedPermit {
+                    permit: Some(p),
+                    state: self.permit_state.clone(),
+                },
                 Err(_) => return,
             },
             _ = cancel.cancelled() => {
+                drop(running_guard);
                 self.finish_cancelled(&job);
                 return;
             }
@@ -368,6 +470,7 @@ impl DownloadManager {
         // Если задание поставили на паузу до старта, ждём снятия паузы.
         if !self.wait_if_paused(&job).await {
             drop(permit);
+            drop(running_guard);
             self.finish_cancelled(&job);
             return;
         }
@@ -380,6 +483,9 @@ impl DownloadManager {
 
         let result = self.download_loop(&job).await;
         drop(permit);
+        // Освобождаем флаг выполнения до фиксации терминального состояния:
+        // finish_* синхронные (без .await), гонки с resume нет.
+        drop(running_guard);
         match result {
             Ok(done) => self.finish_success(&job, done).await,
             Err(JobError::Cancelled) => self.finish_cancelled(&job),
@@ -436,6 +542,11 @@ impl DownloadManager {
                 .send()
                 .await
                 .map_err(|e| JobError::Failed(format!("ошибка сети: {e}")))?;
+            if validate_https_download_url(response.url().as_str()).is_err() {
+                return Err(JobError::Failed(
+                    "редирект ведёт на незащищённый HTTP-адрес (разрешён только HTTPS или loopback)".to_string(),
+                ));
+            }
             let status = response.status();
             if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE && resume {
                 remove_partial_files(&partial);
@@ -614,25 +725,30 @@ impl DownloadManager {
             .map_err(|e| JobError::Failed(format!("ошибка записи файла: {e}")))?;
         drop(file);
 
-        if let Some(expected_total) = total {
-            if received != expected_total {
+        if let Some(expected_total) = total
+            && received != expected_total {
                 return Err(JobError::Failed(format!(
                     "загрузка прервана: получено {received} из {expected_total} байт. Нажмите «Продолжить» для докачки."
                 )));
             }
-        }
         if received == 0 {
             return Err(JobError::Failed("сервер вернул пустой файл".to_string()));
         }
 
         let actual_sha256 = hex::encode(hasher.finalize());
-        if let Some(expected) = &request.sha256 {
-            if !expected.eq_ignore_ascii_case(&actual_sha256) {
+        if let Some(expected) = &request.sha256
+            && !expected.eq_ignore_ascii_case(&actual_sha256) {
                 remove_partial_files(&partial);
                 return Err(JobError::Failed(
                     "SHA-256 скачанного файла не совпадает с манифестом. Файл удалён, установка отменена.".to_string(),
                 ));
             }
+
+        // Отмена, пришедшая на последнем чанке или во время проверки хэша, не должна
+        // оставлять файл в библиотеке как успешно скачанный.
+        if job.cancel.is_cancelled() {
+            remove_partial_files(&partial);
+            return Err(JobError::Cancelled);
         }
 
         // Если за время загрузки имя заняли — подбираем свободное.
@@ -678,7 +794,7 @@ impl DownloadManager {
         let final_path = done.final_path.clone();
         let actual_sha256 = done.actual_sha256.clone();
         let size = done.size;
-        let auto_install = should_auto_install(&request, &filename);
+        let auto_install = !job.cancel.is_cancelled() && should_auto_install(&request, &filename);
         let bus = self.bus.clone();
         let blocking = tokio::task::spawn_blocking(move || {
             mark_of_the_web(&final_path);
@@ -731,6 +847,11 @@ impl DownloadManager {
     }
 
     fn finish_error(&self, job: &Job, message: String) {
+        // Если отмену уже нажали (и view переведён в cancelled) — не затираем ошибкой.
+        if job.cancel.is_cancelled() {
+            self.finish_cancelled(job);
+            return;
+        }
         let view = self.set_view(job, false, |v| {
             v.state = "error".to_string();
             v.speed_bps = 0;
@@ -747,6 +868,7 @@ impl DownloadManager {
             v.state = "cancelled".to_string();
             v.speed_bps = 0;
             v.eta_sec = None;
+            v.error = None;
         });
         self.bus.emit(AppEvent::DownloadState { job: view });
     }
@@ -924,6 +1046,51 @@ mod tests {
         assert!(manager.cancel("missing").is_none());
     }
 
+    #[test]
+    fn set_max_concurrent_adjusts_slots() {
+        let manager = DownloadManager::new(EventBus::new(), 2);
+        assert_eq!(manager.semaphore.available_permits(), 2);
+        manager.set_max_concurrent(4);
+        assert_eq!(manager.semaphore.available_permits(), 4);
+        manager.set_max_concurrent(1);
+        assert_eq!(manager.semaphore.available_permits(), 1);
+        // Ограничения диапазона 1..=4.
+        manager.set_max_concurrent(99);
+        assert_eq!(manager.semaphore.available_permits(), 4);
+        manager.set_max_concurrent(0);
+        assert_eq!(manager.semaphore.available_permits(), 1);
+    }
+
+    #[tokio::test]
+    async fn set_max_concurrent_decrease_while_slots_busy_applies_after_release() {
+        let manager = DownloadManager::new(EventBus::new(), 2);
+        let p1 = manager.semaphore.clone().acquire_owned().await.unwrap();
+        let p2 = manager.semaphore.clone().acquire_owned().await.unwrap();
+        manager.set_max_concurrent(1);
+        // Занятые пермиты освобождаются обычным путём, но один из них списывается в долг.
+        let managed = ManagedPermit {
+            permit: Some(p2),
+            state: manager.permit_state.clone(),
+        };
+        drop(managed);
+        drop(p1);
+        assert_eq!(manager.semaphore.available_permits(), 1);
+        // Повышение обратно до 2 возвращает слот.
+        manager.set_max_concurrent(2);
+        assert_eq!(manager.semaphore.available_permits(), 2);
+    }
+
+    #[test]
+    fn start_rejects_plain_http_for_remote_hosts() {
+        let dir = temp_dir("plain-http");
+        let manager = DownloadManager::new(EventBus::new(), 2);
+        let req = DownloadRequest::for_item(
+            "x", "X", None, "http://example.com/a.exe", "a.exe", None, None, false, &dir,
+        );
+        assert!(manager.start(req).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     // ===== Интеграционные тесты с локальным HTTP-сервером =====
 
     async fn spawn_payload_server(payload: Vec<u8>, honor_range: bool) -> (u16, tokio::task::JoinHandle<()>) {
@@ -976,11 +1143,10 @@ mod tests {
     async fn wait_job(manager: &DownloadManager, id: &str, want: &[&str], timeout_ms: u64) -> DownloadJobView {
         let deadline = Instant::now() + Duration::from_millis(timeout_ms);
         loop {
-            if let Some(job) = manager.get(id) {
-                if want.contains(&job.state.as_str()) {
+            if let Some(job) = manager.get(id)
+                && want.contains(&job.state.as_str()) {
                     return job;
                 }
-            }
             if Instant::now() >= deadline {
                 panic!("job {id} did not reach {want:?}; last = {:?}", manager.get(id));
             }

@@ -43,8 +43,8 @@ fn find_addon_exe(root: &Path) -> Option<PathBuf> {
     if !root.is_dir() {
         return None;
     }
-    if let Ok(text) = std::fs::read_to_string(root.join("installed.json")) {
-        if let Ok(value) = serde_json::from_str::<Value>(&text) {
+    if let Ok(text) = std::fs::read_to_string(root.join("installed.json"))
+        && let Ok(value) = serde_json::from_str::<Value>(&text) {
             let version = value.get("version").and_then(Value::as_str).unwrap_or("");
             let exe = value.get("exe").and_then(Value::as_str).unwrap_or("hyperdownload.exe");
             if !version.is_empty() {
@@ -54,7 +54,6 @@ fn find_addon_exe(root: &Path) -> Option<PathBuf> {
                 }
             }
         }
-    }
     let mut versions: Vec<PathBuf> = std::fs::read_dir(root)
         .ok()?
         .flatten()
@@ -77,13 +76,11 @@ fn find_addon_exe(root: &Path) -> Option<PathBuf> {
 pub fn resolve_data_dir(exe: &Path) -> PathBuf {
     if let Some(dir) = exe.parent() {
         let host = dir.join("host.json");
-        if let Ok(text) = std::fs::read_to_string(&host) {
-            if let Ok(value) = serde_json::from_str::<Value>(&text) {
-                if let Some(data) = value.get("data").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+        if let Ok(text) = std::fs::read_to_string(&host)
+            && let Ok(value) = serde_json::from_str::<Value>(&text)
+                && let Some(data) = value.get("data").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
                     return PathBuf::from(data);
                 }
-            }
-        }
     }
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -159,11 +156,10 @@ impl HyperDownloadClient {
         }
         let data_dir = resolve_data_dir(exe);
         let client = local_client();
-        if let Some(info) = read_rpc(&data_dir) {
-            if ping(&client, &info).await {
+        if let Some(info) = read_rpc(&data_dir)
+            && ping(&client, &info).await {
                 return Ok(Self { client, info, data_dir });
             }
-        }
         std::fs::create_dir_all(&data_dir).map_err(|e| UtilError::other(format!("каталог данных HyperDownload: {e}")))?;
         std::fs::create_dir_all(downloads_dir).ok();
         let mut cmd = Command::new(exe);
@@ -182,18 +178,17 @@ impl HyperDownloadClient {
 
         for _ in 0..40 {
             sleep(Duration::from_millis(250)).await;
-            if let Some(info) = read_rpc(&data_dir) {
-                if ping(&client, &info).await {
+            if let Some(info) = read_rpc(&data_dir)
+                && ping(&client, &info).await {
                     return Ok(Self { client, info, data_dir });
                 }
-            }
         }
         Err(UtilError::other("HyperDownload не запустился за 10 секунд (rpc.json не отвечает)"))
     }
 
     /// Передать HTTP(S)-ссылку на скачивание (aria2.addUri). Возвращает GID.
     pub async fn add_uri(&self, url: &str, dir: &Path, out: &str, sha256: Option<&str>) -> Result<String> {
-        crate::util::validate_http_url(url)?;
+        crate::util::validate_https_download_url(url)?;
         let mut options = serde_json::Map::new();
         options.insert("dir".to_string(), Value::String(dir.to_string_lossy().to_string()));
         options.insert("out".to_string(), Value::String(out.to_string()));
@@ -326,8 +321,8 @@ mod tests {
                 let n = socket.read(&mut buf).await.unwrap();
                 if n == 0 { break; }
                 data.extend_from_slice(&buf[..n]);
-                if body_start.is_none() {
-                    if let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                if body_start.is_none()
+                    && let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n") {
                         body_start = Some(pos + 4);
                         let headers = String::from_utf8_lossy(&data[..pos]).to_ascii_lowercase();
                         for line in headers.lines() {
@@ -336,10 +331,8 @@ mod tests {
                             }
                         }
                     }
-                }
-                if let Some(start) = body_start {
-                    if data.len() >= start + content_length { break; }
-                }
+                if let Some(start) = body_start
+                    && data.len() >= start + content_length { break; }
             }
             let start = body_start.unwrap();
             let body: Value = serde_json::from_slice(&data[start..start + content_length]).unwrap();

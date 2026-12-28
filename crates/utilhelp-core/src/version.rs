@@ -14,16 +14,84 @@ pub fn normalize_version(input: &str) -> String {
     trimmed.to_ascii_lowercase()
 }
 
-/// Сравнение «человеческих» версий: 26.06 == 26.6, 1.0 < 1.0.1, 8.9.9.1 > 8.9.9.
+/// Сравнение «человеческих» версий: 26.06 == 26.6, 1.0 < 1.0.1, 8.9.9.1 > 8.9.9,
+/// 1.0.0-beta.2 < 1.0.0, 1.0.0-beta.11 > 1.0.0-beta.2.
 /// Возвращает None, если в строках нет цифр (например, "latest").
 pub fn compare(left: &str, right: &str) -> Option<Ordering> {
-    let a = normalize_version(left);
-    let b = normalize_version(right);
-    if !a.chars().any(|c| c.is_ascii_digit()) || !b.chars().any(|c| c.is_ascii_digit()) {
+    if !left.chars().any(|c| c.is_ascii_digit()) || !right.chars().any(|c| c.is_ascii_digit()) {
         return None;
     }
-    let ta = tokenize(&a);
-    let tb = tokenize(&b);
+    let (base_a, pre_a) = split_version(left);
+    let (base_b, pre_b) = split_version(right);
+    let ord = compare_numeric_base(&base_a, &base_b);
+    if ord != Ordering::Equal {
+        return Some(ord);
+    }
+    Some(compare_prerelease(&pre_a, &pre_b))
+}
+
+/// Разбирает строку на числовую базу и явный pre-release суффикс.
+/// Скобки/даты в скобках (`31.0.15.1234 (2025-05-01)`) и суффиксы архитектуры (`1.2.3 (x64)`)
+/// к pre-release не относятся.
+fn split_version(input: &str) -> (String, Option<String>) {
+    let trimmed = input.trim().trim_start_matches(['v', 'V']);
+    let bytes = trimmed.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            break;
+        }
+        i += 1;
+    }
+    let base_start = i;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            i += 1;
+        } else if matches!(bytes[i], b'.' | b'_') && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() {
+            i += 2;
+        } else {
+            break;
+        }
+    }
+    let base = trimmed[base_start..i].replace('_', ".");
+    if base.is_empty() {
+        return (normalize_version(input), trailing_prerelease(trimmed));
+    }
+    (base, trailing_prerelease(&trimmed[i..]))
+}
+
+/// Явный pre-release маркер сразу после числовой базы:
+/// `-alpha`/`-beta`/`-rc`/`-pre`/`-preview` (и любой `-буква` без пробела/скобок),
+/// либо слитные буквы `1.0.0beta1` (не `x64`/`win`/`arm`).
+fn trailing_prerelease(rest: &str) -> Option<String> {
+    // Пробел перед пояснением (`1.2.3 (x64)`) означает, что суффикса версии нет.
+    if rest.starts_with([' ', '\t']) {
+        return None;
+    }
+    let rest = rest.trim_start();
+    if rest.is_empty() || rest.starts_with('(') {
+        return None;
+    }
+    if let Some(after_dash) = rest.strip_prefix('-') {
+        if after_dash.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            return Some(rest.to_string());
+        }
+        return None;
+    }
+    let lower = rest.to_ascii_lowercase();
+    for tag in ["alpha", "beta", "rc", "preview", "pre", "dev", "nightly"] {
+        if let Some(tail) = lower.strip_prefix(tag)
+            && (tail.is_empty() || tail.starts_with(|c: char| c.is_ascii_digit() || c == '.' || c == '-')) {
+                // Сохраняем тег целиком (`beta1`), чтобы `alpha1` и `beta1` различались.
+                return Some(rest.to_string());
+            }
+    }
+    None
+}
+
+fn compare_numeric_base(a: &str, b: &str) -> Ordering {
+    let ta = tokenize(a);
+    let tb = tokenize(b);
     let len = ta.len().max(tb.len());
     for i in 0..len {
         let x = ta.get(i).cloned().unwrap_or(Token::Num(0));
@@ -35,10 +103,38 @@ pub fn compare(left: &str, right: &str) -> Option<Ordering> {
             (Token::Text(a), Token::Text(b)) => a.cmp(&b),
         };
         if ord != Ordering::Equal {
-            return Some(ord);
+            return ord;
         }
     }
-    Some(Ordering::Equal)
+    Ordering::Equal
+}
+
+fn compare_prerelease(a: &Option<String>, b: &Option<String>) -> Ordering {
+    match (a, b) {
+        (None, None) => Ordering::Equal,
+        // Релиз без суффикса старше pre-release с тем же числовым ядром.
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(a), Some(b)) => {
+            let ta = tokenize(a);
+            let tb = tokenize(b);
+            let len = ta.len().max(tb.len());
+            for i in 0..len {
+                let x = ta.get(i).cloned().unwrap_or(Token::Num(0));
+                let y = tb.get(i).cloned().unwrap_or(Token::Num(0));
+                let ord = match (x, y) {
+                    (Token::Num(a), Token::Num(b)) => a.cmp(&b),
+                    (Token::Num(_), Token::Text(_)) => Ordering::Greater,
+                    (Token::Text(_), Token::Num(_)) => Ordering::Less,
+                    (Token::Text(a), Token::Text(b)) => a.cmp(&b),
+                };
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+            Ordering::Equal
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -114,5 +210,29 @@ mod tests {
         assert!(!is_newer(Some("latest"), Some("1.0")));
         assert!(!is_newer(None, Some("1.0")));
         assert!(is_newer(Some("5.3.1"), Some("5.3.0")));
+    }
+
+    #[test]
+    fn compares_prerelease_tags() {
+        assert_eq!(compare("1.0.0", "1.0.0-beta.1"), Some(Ordering::Greater));
+        assert_eq!(compare("1.0.0-beta.11", "1.0.0-beta.2"), Some(Ordering::Greater));
+        assert_eq!(compare("1.0.0-rc.1", "1.0.0-rc.2"), Some(Ordering::Less));
+        assert_eq!(compare("1.0.0beta1", "1.0.0"), Some(Ordering::Less));
+        assert_eq!(compare("v2.0.0-alpha.1", "2.0.0-beta.1"), Some(Ordering::Less));
+        assert_eq!(compare("2.10.0-beta", "2.9.9"), Some(Ordering::Greater));
+        assert!(is_newer(Some("1.0.0"), Some("1.0.0-beta.1")));
+        assert!(!is_newer(Some("1.0.0-beta.1"), Some("1.0.0")));
+
+        // Даты в скобках, архитектура и четырёхкомпонентные версии драйверов — не pre-release.
+        assert_eq!(
+            compare("31.0.15.1234 (2025-05-01)", "31.0.15.1234"),
+            Some(Ordering::Equal)
+        );
+        assert_eq!(compare("1.2.3 (x64)", "1.2.3"), Some(Ordering::Equal));
+        assert_eq!(compare("10.0.19041.1", "10.0.19041.1"), Some(Ordering::Equal));
+        assert_eq!(compare("2026.12.29", "2026.12.28"), Some(Ordering::Greater));
+        assert_eq!(compare("1.2.4-beta", "1.2.3"), Some(Ordering::Greater));
+        assert_eq!(compare("1.2.3", "1.2.3-rc.1"), Some(Ordering::Greater));
+        assert_eq!(compare("utilhelp-1.2.3-beta.1", "1.2.3-alpha.9"), Some(Ordering::Greater));
     }
 }

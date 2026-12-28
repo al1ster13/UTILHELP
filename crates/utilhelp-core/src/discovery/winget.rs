@@ -82,8 +82,8 @@ async fn latest_version(
     let api_url = format!("https://api.github.com/repos/microsoft/winget-pkgs/contents/{manifest_path}");
     let key = source_key(item, index, &format!("winget-versions:{package_id}"));
     let api = get_cached(discovery, &key, &api_url, force).await?;
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&api.body) {
-        if let Some(entries) = value.as_array() {
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&api.body)
+        && let Some(entries) = value.as_array() {
             let versions: Vec<String> = entries
                 .iter()
                 .filter(|e| e.get("type").and_then(|t| t.as_str()) == Some("dir"))
@@ -95,7 +95,6 @@ async fn latest_version(
                 return Ok((best, api.stale));
             }
         }
-    }
     Err(UtilError::NotFound(format!("WinGet {package_id}: не найдены версии")))
 }
 
@@ -234,9 +233,9 @@ fn pick_installer<'a>(entries: &'a [InstallerEntry], arch: &str, installer_type:
             score += 100;
         } else if earch == "neutral" {
             score += 40;
-        } else if earch == "x86" || earch == "x64" && want_arch == "x86" {
-            score += 5;
         } else {
+            // Чужая архитектура (например x86 при запросе x64) штрафуется: она не должна
+            // обгонять нейтральный установщик или выбираться при отсутствии точной.
             score -= 80;
         }
 
@@ -248,7 +247,7 @@ fn pick_installer<'a>(entries: &'a [InstallerEntry], arch: &str, installer_type:
         if entry.locale.as_deref().map(|l| l.eq_ignore_ascii_case("en-us")).unwrap_or(false) {
             score += 2;
         }
-        if crate::util::validate_http_url(&entry.url).is_err() {
+        if crate::util::validate_https_download_url(&entry.url).is_err() {
             continue;
         }
         match best {
@@ -306,6 +305,41 @@ Installers:
         assert_eq!(picked.url, "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi");
         assert_eq!(picked.sha256.as_deref(), Some("530d3deb436dda7d8f83c03a86043b31023d1dff9f853000916467630a3fe6b9"));
         let _ = msi;
+    }
+
+    #[test]
+    fn x86_never_gets_bonus_for_x64_request() {
+        let entries = vec![
+            InstallerEntry {
+                architecture: "x86".into(),
+                installer_type: Some("wix".into()),
+                scope: None,
+                url: "https://example.com/x86.msi".into(),
+                sha256: None,
+                filename: None,
+                locale: None,
+            },
+            InstallerEntry {
+                architecture: "neutral".into(),
+                installer_type: Some("wix".into()),
+                scope: None,
+                url: "https://example.com/neutral.msi".into(),
+                sha256: None,
+                filename: None,
+                locale: None,
+            },
+        ];
+        assert_eq!(pick_installer(&entries, "x64", None).unwrap().url, "https://example.com/neutral.msi");
+        let x64 = InstallerEntry {
+            architecture: "x64".into(),
+            installer_type: Some("wix".into()),
+            scope: None,
+            url: "https://example.com/x64.msi".into(),
+            sha256: None,
+            filename: None,
+            locale: None,
+        };
+        assert_eq!(pick_installer(&[entries[0].clone(), x64], "x64", None).unwrap().url, "https://example.com/x64.msi");
     }
 
     #[test]

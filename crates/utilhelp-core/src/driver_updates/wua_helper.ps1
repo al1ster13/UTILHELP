@@ -131,33 +131,46 @@ function Invoke-Apply {
     $stateItems = New-Object System.Collections.ArrayList
     $script:ApplyFinished = $false
     $script:ApplyError = $null
+    $script:PipeBroken = $false
 
     function Save-ApplyState {
-        $obj = [ordered]@{
-            finished = [bool]$script:ApplyFinished
-            error    = $script:ApplyError
-            items    = @($stateItems)
-        }
-        if (-not [string]::IsNullOrWhiteSpace($PipeName)) {
-            # Elevated-режим: статус идёт в локальный named pipe, открытый Rust.
-            # Никаких записей в файловую систему с правами администратора нет.
-            if ($null -eq $script:PipeWriter) {
-                $client = New-Object System.IO.Pipes.NamedPipeClientStream(
-                    '.',
-                    $PipeName,
-                    [System.IO.Pipes.PipeDirection]::Out
-                )
-                $client.Connect(15000)
-                $script:PipeWriter = New-Object System.IO.StreamWriter(
-                    $client,
-                    (New-Object System.Text.UTF8Encoding($false))
-                )
-                $script:PipeWriter.AutoFlush = $true
+        # Функция НИКОГДА не бросает исключение наружу: обрыв pipe означает, что окно закрыто,
+        # но оставшиеся обновления Windows Update всё равно должны доустановиться.
+        try {
+            $obj = [ordered]@{
+                finished = [bool]$script:ApplyFinished
+                error    = $script:ApplyError
+                items    = @($stateItems)
             }
-            $json = ConvertTo-Json -InputObject $obj -Depth 8 -Compress
-            $script:PipeWriter.WriteLine($json)
-        } else {
-            Write-JsonAtomic -Path $StateFile -Object $obj
+            if (-not [string]::IsNullOrWhiteSpace($PipeName)) {
+                if ($script:PipeBroken) { return }
+                try {
+                    if ($null -eq $script:PipeWriter) {
+                        $client = New-Object System.IO.Pipes.NamedPipeClientStream(
+                            '.',
+                            $PipeName,
+                            [System.IO.Pipes.PipeDirection]::Out
+                        )
+                        $client.Connect(15000)
+                        $script:PipeWriter = New-Object System.IO.StreamWriter(
+                            $client,
+                            (New-Object System.Text.UTF8Encoding($false))
+                        )
+                        $script:PipeWriter.AutoFlush = $true
+                    }
+                    $json = ConvertTo-Json -InputObject $obj -Depth 8 -Compress
+                    $script:PipeWriter.WriteLine($json)
+                    $script:PipeWriter.Flush()
+                } catch {
+                    $script:PipeBroken = $true
+                    try { if ($null -ne $script:PipeWriter) { $script:PipeWriter.Dispose() } } catch { }
+                    $script:PipeWriter = $null
+                }
+            } else {
+                Write-JsonAtomic -Path $StateFile -Object $obj
+            }
+        } catch {
+            # Статус никогда не должен ронять установку пакета.
         }
     }
 
@@ -346,6 +359,11 @@ function Invoke-Apply {
                 # Commit и перезагрузку не вызываем: только фиксируем требование перезагрузки.
                 $needReboot = $false
                 try { if ([bool]$installer.RebootRequired) { $needReboot = $true } } catch { }
+                try {
+                    if ($null -ne $installResult -and $null -ne $installResult.PSObject.Properties['RebootRequired']) {
+                        if ([bool]$installResult.RebootRequired) { $needReboot = $true }
+                    }
+                } catch { }
                 try { if ([bool]$update.RebootRequired) { $needReboot = $true } } catch { }
                 if ($needReboot) {
                     Set-ItemState -Item $st -State 'reboot_required' -Progress 100 -ErrorText $null -Reboot $true

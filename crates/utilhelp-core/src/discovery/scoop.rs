@@ -60,15 +60,14 @@ fn choose_candidate(
 ) -> Option<(String, Option<String>)> {
     let valid = |raw_url: &str| {
         let clean = strip_scoop_suffix(raw_url);
-        crate::util::validate_http_url(&clean).ok().map(|_| clean)
+        crate::util::validate_https_download_url(&clean).ok().map(|_| clean)
     };
     if let Some(re) = installer_re {
         for (raw_url, hash) in candidates {
-            if let Some(clean) = valid(raw_url) {
-                if re.is_match(&clean) {
+            if let Some(clean) = valid(raw_url)
+                && re.is_match(&clean) {
                     return Some((clean, hash.clone()));
                 }
-            }
         }
     }
     for (raw_url, hash) in candidates {
@@ -93,12 +92,14 @@ fn normalize_scoop_hash(hash: &str) -> Option<String> {
 }
 
 fn collect_candidates(value: &Value, preferred_arch: &str) -> Vec<(String, Option<String>)> {
-    let mut order: Vec<String> = vec![preferred_arch.to_string()];
-    for arch in ["64bit", "arm64", "32bit"] {
-        if !order.iter().any(|a| a == arch) {
-            order.push(arch.to_string());
-        }
-    }
+    // Не подставляем arm64 вместо x64/x86 и наоборот: иначе на обычном ПК скачается чужой бинарник.
+    let arch_key = preferred_arch.to_ascii_lowercase();
+    let order: Vec<String> = match arch_key.trim() {
+        "x64" | "64bit" | "amd64" | "" => vec!["64bit".to_string()],
+        "x86" | "32bit" | "i686" => vec!["32bit".to_string()],
+        "arm64" | "aarch64" => vec!["arm64".to_string()],
+        other => vec![other.to_string()],
+    };
     let mut out = Vec::new();
     // Сначала выбранная архитектура, затем остальные.
     for arch in &order {
@@ -194,5 +195,22 @@ mod tests {
             .find(|(u, _)| re.is_match(&strip_scoop_suffix(u)))
             .unwrap();
         assert!(picked.0.ends_with("setup.exe"));
+    }
+
+    #[test]
+    fn arm64_is_not_substituted_for_x64() {
+        let value: Value = serde_json::from_str(
+            r#"{"architecture":{"arm64":{"url":"https://example.com/arm64.exe"},"64bit":{"url":"https://example.com/x64.exe"}}}"#,
+        )
+        .unwrap();
+        let candidates = collect_candidates(&value, "x64");
+        assert_eq!(candidates.len(), 1);
+        assert!(candidates[0].0.contains("x64"));
+
+        let arm_only: Value = serde_json::from_str(
+            r#"{"architecture":{"arm64":{"url":"https://example.com/arm64.exe"}}}"#,
+        )
+        .unwrap();
+        assert!(collect_candidates(&arm_only, "64bit").is_empty());
     }
 }

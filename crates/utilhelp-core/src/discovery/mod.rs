@@ -11,7 +11,7 @@ pub mod winget;
 
 use crate::error::UtilError;
 use crate::model::{CatalogItem, FallbackRelease, ResolvedRelease, SourceSpec};
-use crate::util::{now_iso, parse_iso_age_hours, sanitize_filename, validate_http_url};
+use crate::util::{now_iso, parse_iso_age_hours, sanitize_filename, validate_https_download_url};
 use cache::{build_client, CachedText, HttpCache};
 use futures_util::stream::{self, StreamExt};
 use parking_lot::Mutex;
@@ -93,19 +93,18 @@ impl Discovery {
 
     /// Разрешить один элемент. `force = false` использует свежий снимок resolved.json.
     pub async fn resolve(&self, item: &CatalogItem, force: bool) -> ResolveOutcome {
-        if !force {
-            if let Some(entry) = self.snapshot.lock().get(&item.id).cloned() {
+        if !force
+            && let Some(entry) = self.snapshot.lock().get(&item.id).cloned() {
                 // Протухшие и резервные (fallback) ссылки не считаем свежими:
                 // иначе одна сетевая ошибка закрепляла бы старую ссылку на весь TTL.
                 if !entry.stale
                     && entry.source != "fallback"
-                    && validate_http_url(&entry.url).is_ok()
+                    && validate_https_download_url(&entry.url).is_ok()
                     && parse_iso_age_hours(&entry.resolved_at).map(|age| age < self.ttl_hours).unwrap_or(false)
                 {
                     return ResolveOutcome { release: Some(entry), error: None };
                 }
             }
-        }
 
         let mut errors: Vec<String> = Vec::new();
         // Протухший кэш источника не прерывает перебор: сохраняем его как запасной вариант
@@ -140,7 +139,7 @@ impl Discovery {
                     html::resolve(self, item, url, regex, *version_group, *url_group, filename.as_deref(), index, force).await
                 }
                 SourceSpec::HttpLatest { url, filename, version_regex } => {
-                    direct::resolve_http_latest(self, item, url, filename.as_deref(), version_regex.as_deref(), index).await
+                    direct::resolve_http_latest(self, item, url, filename.as_deref(), version_regex.as_deref(), index, force).await
                 }
                 SourceSpec::Static { url, version, filename, sha256 } => {
                     direct::resolve_static(item, url, version.as_deref(), filename.as_deref(), sha256.as_deref())
@@ -151,7 +150,7 @@ impl Discovery {
                 Ok(mut release) => {
                     release.item_id = item.id.clone();
                     release.resolved_at = now_iso();
-                    if validate_http_url(&release.url).is_err() {
+                    if validate_https_download_url(&release.url).is_err() {
                         errors.push(format!("источник {} вернул недопустимый URL", release.source));
                         continue;
                     }
@@ -178,15 +177,14 @@ impl Discovery {
         }
 
         // Последний успешный снимок, даже протухший.
-        if let Some(mut entry) = self.snapshot.lock().get(&item.id).cloned() {
-            if validate_http_url(&entry.url).is_ok() {
+        if let Some(mut entry) = self.snapshot.lock().get(&item.id).cloned()
+            && validate_https_download_url(&entry.url).is_ok() {
                 entry.stale = true;
                 return ResolveOutcome {
                     release: Some(entry),
                     error: Some(format!("использован старый кэш: {}", errors.join("; "))),
                 };
             }
-        }
 
         // Fallback из каталога.
         if let Some(fallback) = &item.fallback {
@@ -229,7 +227,7 @@ impl Discovery {
 }
 
 pub(crate) fn fallback_release(item: &CatalogItem, fallback: &FallbackRelease) -> Result<ResolvedRelease, UtilError> {
-    validate_http_url(&fallback.url)?;
+    validate_https_download_url(&fallback.url)?;
     let default_name = format!("{}-setup.exe", item.id);
     let filename = fallback
         .filename
@@ -261,7 +259,7 @@ pub(crate) fn make_release(
     stale: bool,
     note: Option<String>,
 ) -> Result<ResolvedRelease, UtilError> {
-    validate_http_url(&url)?;
+    validate_https_download_url(&url)?;
     let fallback_name = format!("{}-setup.exe", item.id);
     let name = filename
         .filter(|s| !s.trim().is_empty())
@@ -518,14 +516,12 @@ mod tests {
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
         let mut persisted = false;
         while std::time::Instant::now() < deadline {
-            if let Ok(text) = std::fs::read_to_string(paths.resolved_file()) {
-                if let Ok(map) = serde_json::from_str::<HashMap<String, ResolvedRelease>>(&text) {
-                    if map.contains_key("batch-a") && map.contains_key("batch-b") {
+            if let Ok(text) = std::fs::read_to_string(paths.resolved_file())
+                && let Ok(map) = serde_json::from_str::<HashMap<String, ResolvedRelease>>(&text)
+                    && map.contains_key("batch-a") && map.contains_key("batch-b") {
                         persisted = true;
                         break;
                     }
-                }
-            }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         assert!(persisted, "фоновый писатель должен сохранить оба элемента снимка");

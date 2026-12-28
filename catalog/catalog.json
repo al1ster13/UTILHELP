@@ -7638,7 +7638,7 @@
         {
           "type": "winget",
           "id": "Microsoft.VCRedist.2010.x86",
-          "arch": "x64"
+          "arch": "x86"
         }
       ],
       "fallback": null,
@@ -7738,7 +7738,7 @@
         {
           "type": "winget",
           "id": "Microsoft.VCRedist.2012.x86",
-          "arch": "x64"
+          "arch": "x86"
         }
       ],
       "fallback": null,
@@ -7838,7 +7838,7 @@
         {
           "type": "winget",
           "id": "Microsoft.VCRedist.2013.x86",
-          "arch": "x64"
+          "arch": "x86"
         }
       ],
       "fallback": null,

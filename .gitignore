@@ -31,3 +31,4 @@ target-build/
 !SUPPORT.md
 !.github/
 !.github/**
+/landing/README.md

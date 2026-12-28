@@ -96,13 +96,12 @@ pub fn load_cached_feed(parsed_cache_file: &Path) -> Option<NewsFeed> {
 }
 
 fn cached_or_builtin(parsed_cache_file: &Path) -> NewsFeed {
-    if let Ok(text) = std::fs::read_to_string(parsed_cache_file) {
-        if let Ok(mut feed) = serde_json::from_str::<NewsFeed>(&text) {
+    if let Ok(text) = std::fs::read_to_string(parsed_cache_file)
+        && let Ok(mut feed) = serde_json::from_str::<NewsFeed>(&text) {
             feed.offline = true;
             feed.source = "cache".to_string();
             return feed;
         }
-    }
     builtin_feed("ru")
 }
 

@@ -116,6 +116,12 @@ pub fn is_installer_filename(name: &str) -> bool {
     matches!(ext.as_str(), "exe" | "msi" | "msix" | "appx" | "msp")
 }
 
+/// Авто-запуск в пакетном обновлении драйверов разрешён только для `.exe`/`.msi`.
+pub fn is_batch_installer_filename(name: &str) -> bool {
+    let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    matches!(ext.as_str(), "exe" | "msi")
+}
+
 pub fn load_metadata(dir: &Path) -> HashMap<String, LibraryMeta> {
     let mut out = HashMap::new();
     let path = dir.join(METADATA_FILE);
@@ -140,11 +146,10 @@ pub fn load_metadata(dir: &Path) -> HashMap<String, LibraryMeta> {
             continue;
         }
         // Новый формат.
-        if let Ok(meta) = serde_json::from_value::<LibraryMeta>(entry.clone()) {
-            if !meta.filename.is_empty() {
+        if let Ok(meta) = serde_json::from_value::<LibraryMeta>(entry.clone())
+            && !meta.filename.is_empty() {
                 out.insert(meta.filename.to_ascii_lowercase(), meta);
             }
-        }
     }
     out
 }
@@ -157,7 +162,7 @@ pub fn save_metadata(dir: &Path, map: &HashMap<String, LibraryMeta>) -> Result<(
 fn save_metadata_locked(dir: &Path, map: &HashMap<String, LibraryMeta>) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     let mut list: Vec<&LibraryMeta> = map.values().collect();
-    list.sort_by(|a, b| a.filename.to_lowercase().cmp(&b.filename.to_lowercase()));
+    list.sort_by_key(|a| a.filename.to_lowercase());
     let json = serde_json::to_vec_pretty(&list)?;
     atomic_write(&dir.join(METADATA_FILE), &json)?;
     Ok(())
@@ -224,7 +229,7 @@ pub fn delete_all_library_files(dir: &Path) -> Result<usize> {
     Ok(deleted)
 }
 
-fn safe_library_name(filename: &str) -> Result<String> {
+pub(crate) fn safe_library_name(filename: &str) -> Result<String> {
     let trimmed = filename.trim();
     if trimmed.is_empty()
         || trimmed == "."
@@ -260,6 +265,42 @@ pub fn launch_file(path: &Path) -> Result<()> {
         return Ok(());
     }
     open::that_detached(path).map_err(|e| UtilError::other(format!("не удалось открыть файл: {e}")))
+}
+
+/// Запуск `.exe`/`.msi` с ожиданием завершения процесса (до `timeout`).
+/// Возвращает код выхода установщика (`0` — успех, `3010` — успех с перезагрузкой).
+/// Процесс при таймауте не убивается принудительно, чтобы не повредить установку драйвера.
+pub async fn install_file_and_wait(path: &Path, timeout: std::time::Duration) -> Result<u32> {
+    if !path.is_file() {
+        return Err(UtilError::NotFound(format!("файл не найден: {}", path.display())));
+    }
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let mut command = match ext.as_str() {
+        "msi" => {
+            let mut cmd = tokio::process::Command::new("msiexec.exe");
+            cmd.arg("/i").arg(path);
+            cmd
+        }
+        "exe" => tokio::process::Command::new(path),
+        _ => {
+            return Err(UtilError::other(format!(
+                "автоматический запуск не поддерживается для расширения .{ext}"
+            )))
+        }
+    };
+    #[cfg(windows)]
+    if ext == "msi" {
+        // Скрываем только консоль msiexec — окно прогресса MSI остаётся видимым.
+        command.creation_flags(0x08000000);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|e| UtilError::other(format!("не удалось запустить установщик: {e}")))?;
+    match tokio::time::timeout(timeout, child.wait()).await {
+        Ok(Ok(status)) => Ok(status.code().map(|c| c as u32).unwrap_or(u32::MAX)),
+        Ok(Err(err)) => Err(UtilError::other(format!("ошибка ожидания установщика: {err}"))),
+        Err(_) => Err(UtilError::other("превышено время ожидания завершения установщика")),
+    }
 }
 
 pub fn meta_for_download(

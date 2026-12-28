@@ -84,6 +84,27 @@ pub fn validate_http_url(raw: &str) -> Result<url::Url> {
     Ok(parsed)
 }
 
+/// Проверка URL скачиваемого файла: HTTPS для любых хостов, HTTP — только loopback
+/// (127.0.0.0/8, ::1, localhost — для локальных тестовых серверов).
+pub fn validate_https_download_url(raw: &str) -> Result<url::Url> {
+    let parsed = validate_http_url(raw)?;
+    let allowed = match parsed.scheme() {
+        "https" => true,
+        "http" => match parsed.host() {
+            Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            None => false,
+        },
+        _ => false,
+    };
+    if allowed {
+        Ok(parsed)
+    } else {
+        Err(UtilError::InvalidUrl(raw.trim().to_string()))
+    }
+}
+
 pub fn hex_sha256(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
@@ -125,14 +146,10 @@ pub fn clean_quoted(value: &str) -> String {
 }
 
 pub fn normalize_sha256(value: &str) -> Option<String> {
-    let trimmed = value.trim();
-    let without_prefix = trimmed
-        .strip_prefix("sha256:")
-        .or_else(|| trimmed.strip_prefix("SHA256:"))
-        .unwrap_or(trimmed);
-    let lower = without_prefix.trim().to_ascii_lowercase();
-    if lower.len() == 64 && lower.chars().all(|c| c.is_ascii_hexdigit()) {
-        Some(lower)
+    let lower = value.trim().to_ascii_lowercase();
+    let without_prefix = lower.strip_prefix("sha256:").unwrap_or(lower.as_str()).trim();
+    if without_prefix.len() == 64 && without_prefix.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(without_prefix.to_string())
     } else {
         None
     }
@@ -164,17 +181,28 @@ pub fn sanitize_filename(input: &str, fallback: &str) -> String {
     if reserved {
         out = format!("_{out}");
     }
-    // Ограничение длины с сохранением расширения.
+    // Ограничение длины с сохранением расширения (расширение не длиннее 21 символа с точкой).
     if out.chars().count() > 150 {
-        let ext = Path::new(&out).extension().and_then(|e| e.to_str()).map(|e| format!(".{e}")).unwrap_or_default();
-        let stem: String = Path::new(&out)
+        let ext_raw = Path::new(&out).extension().and_then(|e| e.to_str()).unwrap_or("");
+        let ext: String = if ext_raw.is_empty() {
+            String::new()
+        } else {
+            let head: String = ext_raw.chars().take(20).collect();
+            format!(".{head}")
+        };
+        let budget = 150usize.saturating_sub(ext.chars().count());
+        let raw_stem = Path::new(&out)
             .file_stem()
             .and_then(|s| s.to_str())
-            .unwrap_or("file")
-            .chars()
-            .take(150 - ext.chars().count())
-            .collect();
-        out = format!("{stem}{ext}");
+            .filter(|s| !s.is_empty())
+            .unwrap_or("file");
+        let stem: String = raw_stem.chars().take(budget).collect();
+        let mut combined = format!("{stem}{ext}");
+        combined = combined.trim_end_matches(' ').to_string();
+        if combined.ends_with('.') {
+            combined.pop();
+        }
+        out = if combined.is_empty() { "file".to_string() } else { combined };
     }
     if !out.contains('.') {
         // Если расширение не определено, оставляем как есть; резолверы обычно дают .exe/.msi.
@@ -234,6 +262,35 @@ mod tests {
         assert_eq!(sanitize_filename("file.exe?token=1#frag", "fallback.exe"), "file.exetoken=1frag");
         assert_eq!(sanitize_filename("file.exe", "fallback.exe"), "file.exe");
         assert!(sanitize_filename(&"x".repeat(300), "fallback.exe").chars().count() <= 150);
+    }
+
+    #[test]
+    fn sanitize_long_extension_and_unicode_do_not_panic() {
+        let long_ext = format!("a.{}", "x".repeat(300));
+        let out = sanitize_filename(&long_ext, "fallback.exe");
+        assert!(out.chars().count() <= 150, "len = {}", out.chars().count());
+        assert!(out.starts_with("a.x"), "сохраняется начало расширения: {out}");
+        assert!(!out.ends_with(' ') && !out.ends_with('.'));
+
+        let emoji = format!("{}.exe", "🚀".repeat(300));
+        let out = sanitize_filename(&emoji, "fallback.exe");
+        assert!(out.chars().count() <= 150);
+        assert!(out.ends_with(".exe"));
+
+        assert_eq!(sanitize_filename("CON.exe", "fallback.exe"), "_CON.exe");
+        let mixed_case_hash = format!("Sha256:{}", "B".repeat(64));
+        assert_eq!(normalize_sha256(&mixed_case_hash), Some("b".repeat(64)));
+    }
+
+    #[test]
+    fn https_download_url_allows_only_https_or_loopback_http() {
+        assert!(validate_https_download_url("https://example.com/a.exe").is_ok());
+        assert!(validate_https_download_url("http://127.0.0.1:8080/a.exe").is_ok());
+        assert!(validate_https_download_url("http://localhost:8080/a.exe").is_ok());
+        assert!(validate_https_download_url("http://[::1]:8080/a.exe").is_ok());
+        assert!(validate_https_download_url("http://example.com/a.exe").is_err());
+        assert!(validate_https_download_url("http://192.168.1.10/a.exe").is_err());
+        assert!(validate_https_download_url("file:///C:/a.exe").is_err());
     }
 
     #[test]

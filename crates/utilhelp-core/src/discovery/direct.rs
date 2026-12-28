@@ -1,33 +1,59 @@
 use super::{filename_from_url, make_release, Discovery};
 use crate::error::{Result, UtilError};
 use crate::model::{CatalogItem, ResolvedRelease};
-use crate::util::{clean_quoted, validate_http_url};
+use crate::util::{clean_quoted, validate_https_download_url};
 use regex::Regex;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
-/// Прямая «вечнозелёная» ссылка: HEAD/Range-запрос, имя из Content-Disposition или URL.
+static HTTP_LATEST_CACHE: LazyLock<Mutex<HashMap<String, (Instant, ResolvedRelease)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+const HTTP_LATEST_TTL: Duration = Duration::from_secs(15 * 60);
+
+/// Прямая «вечнозелёная» ссылка: HEAD (с fallback на GET с Range: 0-0), имя из Content-Disposition
+/// или URL. Результат кэшируется в памяти на 15 минут при `force == false`.
 pub async fn resolve_http_latest(
     discovery: &Discovery,
     item: &CatalogItem,
     url: &str,
     filename: Option<&str>,
     version_regex: Option<&str>,
-    _index: usize,
+    index: usize,
+    force: bool,
 ) -> Result<ResolvedRelease> {
-    let parsed = validate_http_url(url)?;
-    let response = discovery
-        .client
-        .get(parsed.clone())
-        .header(reqwest::header::RANGE, "bytes=0-0")
-        .send()
-        .await
-        .map_err(|e| UtilError::other(format!("HTTP latest {url}: {e}")))?;
+    let parsed = validate_https_download_url(url)?;
+    let cache_key = format!("{}\n{}\n{:?}\n{}", item.id, parsed.as_str(), filename, version_regex.unwrap_or(""));
+    if !force
+        && let Some((at, release)) = HTTP_LATEST_CACHE.lock().ok().and_then(|map| map.get(&cache_key).cloned())
+            && at.elapsed() < HTTP_LATEST_TTL {
+                return Ok(release);
+            }
+
+    // Сначала HEAD: не скачиваем тело и не передаём лишний Range.
+    let head = discovery.client.head(parsed.clone()).send().await.ok();
+    let head_ok = head.as_ref().map(|r| r.status().is_success()).unwrap_or(false);
+    let response = match head {
+        Some(r) if head_ok => r,
+        _ => {
+            discovery
+                .client
+                .get(parsed.clone())
+                .header(reqwest::header::RANGE, "bytes=0-0")
+                .send()
+                .await
+                .map_err(|e| UtilError::other(format!("HTTP latest {url}: {e}")))?
+        }
+    };
     let status = response.status();
     if !status.is_success() {
         return Err(UtilError::other(format!("HTTP latest {url}: HTTP {status}")));
     }
     let final_url = response.url().to_string();
+    validate_https_download_url(&final_url)?;
     let headers = response.headers().clone();
     drop(response);
+    let _ = index;
 
     let disposition_name = headers
         .get(reqwest::header::CONTENT_DISPOSITION)
@@ -62,11 +88,10 @@ pub async fn resolve_http_latest(
         .and_then(|re| {
             re.captures(&final_url)
                 .or_else(|| re.captures(&name))
-                .map(|caps| caps.get(1).or_else(|| caps.get(0)).map(|m| m.as_str().to_string()))
-                .flatten()
+                .and_then(|caps| caps.get(1).or_else(|| caps.get(0)).map(|m| m.as_str().to_string()))
         });
 
-    make_release(
+    let release = make_release(
         item,
         "http_latest",
         version,
@@ -76,7 +101,11 @@ pub async fn resolve_http_latest(
         None,
         false,
         Some("HTTP latest".to_string()),
-    )
+    )?;
+    if let Ok(mut map) = HTTP_LATEST_CACHE.lock() {
+        map.insert(cache_key, (Instant::now(), release.clone()));
+    }
+    Ok(release)
 }
 
 /// Статическая ссылка из каталога (без сетевой проверки).
@@ -87,7 +116,7 @@ pub fn resolve_static(
     filename: Option<&str>,
     sha256: Option<&str>,
 ) -> Result<ResolvedRelease> {
-    validate_http_url(url)?;
+    validate_https_download_url(url)?;
     let name = filename
         .map(|s| s.to_string())
         .or_else(|| filename_from_url(url))

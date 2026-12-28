@@ -62,16 +62,16 @@ fn resolve_url(base: &str, raw: &str) -> Result<String> {
         .replace("&#x2F;", "/")
         .replace("&#47;", "/");
     if cleaned.starts_with("http://") || cleaned.starts_with("https://") {
-        return crate::util::validate_http_url(&cleaned).map(|u| u.to_string());
+        return crate::util::validate_https_download_url(&cleaned).map(|u| u.to_string());
     }
     if let Some(rest) = cleaned.strip_prefix("//") {
-        return crate::util::validate_http_url(&format!("https://{rest}")).map(|u| u.to_string());
+        return crate::util::validate_https_download_url(&format!("https://{rest}")).map(|u| u.to_string());
     }
     let base_url = url::Url::parse(base).map_err(|_| UtilError::InvalidUrl(base.to_string()))?;
     let joined = base_url
         .join(&cleaned)
         .map_err(|_| UtilError::InvalidUrl(cleaned.clone()))?;
-    crate::util::validate_http_url(joined.as_str()).map(|u| u.to_string())
+    crate::util::validate_https_download_url(joined.as_str()).map(|u| u.to_string())
 }
 
 fn short_url(raw: &str) -> String {

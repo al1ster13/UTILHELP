@@ -461,7 +461,7 @@ impl AppUpdateInfo {
             available: false,
             release_name: String::new(),
             notes: String::new(),
-            release_url: format!("https://github.com/al1ster13/UTILHELP/releases"),
+            release_url: "https://github.com/al1ster13/UTILHELP/releases".to_string(),
             asset_name: None,
             asset_url: None,
             asset_size: None,

@@ -100,7 +100,7 @@ impl AppPaths {
 fn appdata_dir() -> PathBuf {
     std::env::var_os("APPDATA")
         .map(PathBuf::from)
-        .or_else(|| dirs::config_dir())
+        .or_else(dirs::config_dir)
         .unwrap_or_else(std::env::temp_dir)
 }
 
@@ -124,11 +124,10 @@ pub fn detect_system_language() -> &'static str {
                 }
                 return "en";
             }
-            if let Ok(locale) = key.get_value::<String, _>("Locale") {
-                if locale.to_ascii_lowercase().starts_with("00000419") {
+            if let Ok(locale) = key.get_value::<String, _>("Locale")
+                && locale.to_ascii_lowercase().starts_with("00000419") {
                     return "ru";
                 }
-            }
         }
     }
     language_from_env()
@@ -190,14 +189,24 @@ pub fn append_log(paths: &AppPaths, line: &str) {
     let _ = std::fs::create_dir_all(&paths.logs_dir);
     let path = paths.log_file();
     // Простая ротация: если файл больше 1 МБ, оставляем только последнюю половину.
-    if let Ok(meta) = std::fs::metadata(&path) {
-        if meta.len() > 1_048_576 {
-            if let Ok(bytes) = std::fs::read(&path) {
-                let start = bytes.len() / 2;
-                let _ = std::fs::write(&path, &bytes[start..]);
+    if let Ok(meta) = std::fs::metadata(&path)
+        && meta.len() > 1_048_576
+            && let Ok(bytes) = std::fs::read(&path) {
+                // Срезаем с начала следующей строки, чтобы не разорвать UTF-8 символ.
+                let half = bytes.len() / 2;
+                let start = if let Some(pos) = bytes[half..].iter().position(|&b| b == b'\n') {
+                    half + pos + 1
+                } else {
+                    let mut s = half;
+                    while s < bytes.len() && (bytes[s] & 0xC0) == 0x80 {
+                        s += 1;
+                    }
+                    s
+                };
+                if start < bytes.len() {
+                    let _ = crate::util::atomic_write(&path, &bytes[start..]);
+                }
             }
-        }
-    }
     let stamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         use std::io::Write;
@@ -215,5 +224,21 @@ mod tests {
         let paths = AppPaths::for_root(&root);
         assert_ne!(catalog_remote_cache_file(&paths, "https://a.example/api/v1/catalog"), catalog_remote_cache_file(&paths, "https://b.example/api/v1/catalog"));
         assert_ne!(news_cache_file_for_url(&paths, "https://a.example/api/v1/news"), news_cache_file_for_url(&paths, "https://b.example/api/v1/news"));
+    }
+
+    #[test]
+    fn log_rotation_preserves_valid_utf8() {
+        let root = std::env::temp_dir().join(format!("uh-log-rotate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let paths = AppPaths::for_root(&root);
+        std::fs::create_dir_all(&paths.logs_dir).unwrap();
+        let line = "строка с кириллицей 🚀\n";
+        let repeated = line.repeat(60_000);
+        std::fs::write(paths.log_file(), repeated.as_bytes()).unwrap();
+        assert!(std::fs::metadata(paths.log_file()).unwrap().len() > 1_048_576);
+        append_log(&paths, "после ротации");
+        let text = std::fs::read_to_string(paths.log_file()).expect("лог должен оставаться валидным UTF-8");
+        assert!(text.contains("после ротации"));
+        let _ = std::fs::remove_dir_all(root);
     }
 }

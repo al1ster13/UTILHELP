@@ -93,11 +93,10 @@ async fn resolve_via_api(
         .and_then(Value::as_str)
         .ok_or_else(|| UtilError::Data("GitHub API: нет tag_name".into()))?;
     let version = version_from_tag(tag, tag_re);
-    if let Some(re) = tag_re {
-        if !re.is_match(tag) {
+    if let Some(re) = tag_re
+        && !re.is_match(tag) {
             return Err(UtilError::Data(format!("тег {tag} не подходит под шаблон")));
         }
-    }
 
     let assets = release_value
         .get("assets")
@@ -151,13 +150,13 @@ async fn resolve_via_html(
     let latest = get_cached(discovery, &key, &latest_url, force).await?;
     let tag = tag_from_final_url(&latest.final_url)
         .ok_or_else(|| UtilError::Data("не удалось определить тег из редиректа releases/latest".into()))?;
-    if let Some(re) = tag_re {
-        if !re.is_match(&tag) {
+    if let Some(re) = tag_re
+        && !re.is_match(&tag) {
             return Err(UtilError::Data(format!("тег {tag} не подходит под шаблон")));
         }
-    }
     let version = version_from_tag(&tag, tag_re);
-    let encoded_tag: String = url::form_urlencoded::byte_serialize(tag.as_bytes()).collect();
+    let encoded_tag: String =
+        percent_encoding::utf8_percent_encode(tag.as_str(), percent_encoding::NON_ALPHANUMERIC).to_string();
     let expanded_url = format!("https://github.com/{repo}/releases/expanded_assets/{encoded_tag}");
     let key_assets = source_key(item, index, &format!("github-html-assets:{repo}:{tag}"));
     let assets_text = match get_cached(discovery, &key_assets, &expanded_url, force).await {
@@ -181,13 +180,11 @@ async fn resolve_via_html(
 }
 
 fn version_from_tag(tag: &str, tag_re: Option<&Regex>) -> Option<String> {
-    if let Some(re) = tag_re {
-        if let Some(caps) = re.captures(tag) {
-            if let Some(group) = caps.get(1) {
+    if let Some(re) = tag_re
+        && let Some(caps) = re.captures(tag)
+            && let Some(group) = caps.get(1) {
                 return Some(group.as_str().to_string());
             }
-        }
-    }
     Some(crate::version::normalize_version(tag))
 }
 
@@ -209,8 +206,28 @@ fn find_asset_in_html(html: &str, repo: &str, tag: &str, asset_re: &Regex) -> Op
         if !asset_re.is_match(&decoded) {
             continue;
         }
-        let encoded_tag: String = url::form_urlencoded::byte_serialize(tag.as_bytes()).collect();
-        let encoded_name: String = url::form_urlencoded::byte_serialize(decoded.as_bytes()).collect();
+        // В сегментах пути пробел кодируется как %20, а не как '+' (byte_serialize даёт '+').
+        // Стандартный набор WHATWG path percent-encode: пробелы, кавычки, скобки и не-ASCII;
+        // точки и дефисы остаются читаемыми.
+        const PATH_SEGMENT_ENCODE: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
+            .add(b' ')
+            .add(b'"')
+            .add(b'`')
+            .add(b'#')
+            .add(b'?')
+            .add(b'{')
+            .add(b'}')
+            .add(b'<')
+            .add(b'>');
+        let encode_segment = |s: &str| {
+            percent_encoding::utf8_percent_encode(s, PATH_SEGMENT_ENCODE).to_string()
+        };
+        let encoded_tag = encode_segment(tag);
+        let encoded_name: String = decoded
+            .split('/')
+            .map(encode_segment)
+            .collect::<Vec<_>>()
+            .join("/");
         let url = format!("https://github.com/{repo}/releases/download/{encoded_tag}/{encoded_name}");
         return Some((decoded, url));
     }
@@ -238,6 +255,11 @@ mod tests {
         assert_eq!(url, "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.Installer.x64.exe");
         let other = Regex::new(r"^nope\.exe$").unwrap();
         assert!(find_asset_in_html(html, "notepad-plus-plus/notepad-plus-plus", "v8.9.9.1", &other).is_none());
+
+        let spaced = r#"<a href="/o/r/releases/download/v1.0/My%20App%20Setup.exe">x</a>"#;
+        let re_sp = Regex::new(r"^My App Setup\.exe$").unwrap();
+        let (_, url_sp) = find_asset_in_html(spaced, "o/r", "v1.0", &re_sp).unwrap();
+        assert_eq!(url_sp, "https://github.com/o/r/releases/download/v1.0/My%20App%20Setup.exe");
     }
 
     #[test]

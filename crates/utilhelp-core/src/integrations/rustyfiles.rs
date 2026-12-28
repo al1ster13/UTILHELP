@@ -159,11 +159,10 @@ pub fn open_folder_preferred(exe: Option<&Path>, folder: &Path) -> Result<bool> 
     if !folder.is_dir() {
         return Err(UtilError::NotFound(format!("папка не найдена: {}", folder.display())));
     }
-    if let Some(exe) = exe {
-        if exe.is_file() && open_folder_in_rustyfiles(exe, folder).is_ok() {
+    if let Some(exe) = exe
+        && exe.is_file() && open_folder_in_rustyfiles(exe, folder).is_ok() {
             return Ok(true);
         }
-    }
     open_folder_in_explorer(folder)?;
     Ok(false)
 }
@@ -173,11 +172,10 @@ pub fn reveal_file_preferred(exe: Option<&Path>, file: &Path) -> Result<bool> {
     if !file.exists() {
         return Err(UtilError::NotFound(format!("файл не найден: {}", file.display())));
     }
-    if let Some(exe) = exe {
-        if exe.is_file() && select_file_in_rustyfiles(exe, file).is_ok() {
+    if let Some(exe) = exe
+        && exe.is_file() && select_file_in_rustyfiles(exe, file).is_ok() {
             return Ok(true);
         }
-    }
     reveal_in_explorer(file)?;
     Ok(false)
 }

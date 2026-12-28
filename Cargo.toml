@@ -36,7 +36,7 @@ dirs = "6"
 rarchive = "0.1.2"
 ammonia = "4"
 pulldown-cmark = "0.13"
-open = "5"
+open = { version = "5", features = ["shellexecute-on-windows"] }
 parking_lot = "0.12"
 percent-encoding = "2"
 flate2 = "1"

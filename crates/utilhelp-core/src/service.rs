@@ -20,7 +20,10 @@ use crate::paths::{
 use crate::scan;
 use crate::settings::AppSettings;
 use crate::updates;
-use crate::util::{now_iso, path_within, sanitize_filename, validate_http_url};
+use crate::util::{
+    normalize_sha256, now_iso, path_within, sanitize_filename, validate_http_url,
+    validate_https_download_url,
+};
 use crate::version;
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
@@ -28,6 +31,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CatalogProgress {
@@ -183,6 +187,12 @@ pub struct AppService {
     last_update_installer: RwLock<Option<UpdateInstaller>>,
     /// Флаг отмены текущей распаковки архива.
     extract_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    /// Защита от одновременного запуска двух распаковок (общий токен затирался бы).
+    extract_running: AtomicBool,
+    /// Токен отмены текущего скачивания установщика самообновления.
+    update_download_cancel: Mutex<Option<CancellationToken>>,
+    /// Токен отмены текущего пакетного задания обновления драйверов.
+    driver_job_cancel: Mutex<CancellationToken>,
 }
 
 impl AppService {
@@ -205,12 +215,11 @@ impl AppService {
         if settings.legacy_detected && !settings.legacy_favorites.is_empty() {
             let mut changed = false;
             for legacy in settings.legacy_favorites.clone() {
-                if let Some(id) = catalog.resolve_legacy_favorite(&legacy) {
-                    if !settings.favorites.contains(&id) {
+                if let Some(id) = catalog.resolve_legacy_favorite(&legacy)
+                    && !settings.favorites.contains(&id) {
                         settings.favorites.push(id);
                         changed = true;
                     }
-                }
             }
             settings.legacy_favorites.clear();
             settings.legacy_detected = false;
@@ -284,6 +293,9 @@ impl AppService {
             update_download_mutex: tokio::sync::Mutex::new(()),
             last_update_installer: RwLock::new(None),
             extract_cancel: Mutex::new(None),
+            extract_running: AtomicBool::new(false),
+            update_download_cancel: Mutex::new(None),
+            driver_job_cancel: Mutex::new(CancellationToken::new()),
         })
     }
 
@@ -308,11 +320,10 @@ impl AppService {
         let errors = self.discovery_errors.read();
         let mut out = Vec::new();
         for item in &catalog.items {
-            if let Some(k) = kind {
-                if item.kind != k {
+            if let Some(k) = kind
+                && item.kind != k {
                     continue;
                 }
-            }
             let resolved = snapshots.get(&item.id).cloned();
             let installed = match item.kind {
                 ItemKind::Program => scan.programs.get(&item.id).cloned().unwrap_or_default(),
@@ -419,6 +430,8 @@ impl AppService {
             // Обновляем TTL на месте: пересоздание Discovery потеряло бы несохранённый снимок.
             self.discovery.write().set_ttl_hours(incoming.catalog_ttl_hours as f64);
         }
+        self.downloads
+            .set_max_concurrent(incoming.max_concurrent_downloads as usize);
         let running = self.tools.read().hyperdownload_running;
         let tools = hyperdownload::detect_tools(&incoming, &self.paths, &new_downloads, running);
         *self.tools.write() = tools.clone();
@@ -644,12 +657,8 @@ impl AppService {
         let changed: HashSet<String> = changed_ids.iter().cloned().collect();
         let mut target_ids: Option<HashSet<String>> =
             only_ids.map(|ids| ids.into_iter().collect());
-        if !changed.is_empty() {
-            match &mut target_ids {
-                Some(set) => set.extend(changed.iter().cloned()),
-                None => {}
-            }
-        }
+        if !changed.is_empty()
+            && let Some(set) = &mut target_ids { set.extend(changed.iter().cloned()) }
 
         let items: Vec<CatalogItem> = {
             let catalog = self.catalog.read();
@@ -793,10 +802,11 @@ impl AppService {
         if self.scanning.swap(true, Ordering::SeqCst) {
             return Err(UtilError::Busy("сканирование".to_string()));
         }
+        // Сбрасывает флаг и при ошибке, и при drop future (отмене задачи).
+        let _guard = scopeguard(&self.scanning);
         self.bus.emit(AppEvent::ScanStarted);
         let catalog = self.catalog.read().clone();
         let result = tokio::task::spawn_blocking(move || scan::scan_system(&catalog)).await;
-        self.scanning.store(false, Ordering::SeqCst);
         match result {
             Ok(report) => {
                 let _ = scan::save_scan_cache(&self.paths, &report);
@@ -822,7 +832,10 @@ impl AppService {
             self.driver_scanning.store(false, Ordering::SeqCst);
             return Err(UtilError::Busy("установка драйверов".to_string()));
         }
-        let _guard = scopeguard(&self.driver_scanning);
+        let _guard = DriverScanFlagGuard {
+            flag: &self.driver_scanning,
+            state: &self.driver_updater,
+        };
         self.driver_updater.write().scanning = true;
         self.bus.emit(AppEvent::DriverScanProgress { stage: "devices".to_string() });
 
@@ -830,7 +843,6 @@ impl AppService {
         let scan_report = match tokio::task::spawn_blocking(move || scan::scan_system(&catalog)).await {
             Ok(report) => report,
             Err(err) => {
-                self.driver_updater.write().scanning = false;
                 let message = format!("не удалось собрать сведения об устройствах: {err}");
                 self.bus.emit(AppEvent::Toast {
                     level: "error".to_string(),
@@ -894,7 +906,6 @@ impl AppService {
             state.report = report.clone();
             // Новый отчёт не должен смешиваться со статусами прошлого задания.
             state.job = None;
-            state.scanning = false;
         }
         drop(_guard);
         self.bus.emit(AppEvent::DriverScanFinished { report: report.clone() });
@@ -927,6 +938,8 @@ impl AppService {
             error: None,
         };
         self.driver_updater.write().job = Some(job.clone());
+        // Каждый пакет получает свежий токен отмены (старый мог быть уже отменён).
+        *self.driver_job_cancel.lock() = CancellationToken::new();
         self.bus.emit(AppEvent::DriverUpdateState { job: job.clone() });
 
         let service = self.clone();
@@ -972,7 +985,9 @@ impl AppService {
 
     /// Внутренняя каталожная загрузка для пакетного обновления: всегда без автоустановки,
     /// чтобы установщик не запустился дважды (его запускает сама задача обновления).
-    async fn start_catalog_update_download(&self, id: &str) -> Result<DownloadJobView> {
+    /// Возвращает представление задания и проверенный нормализованный SHA-256 из манифеста
+    /// (если источник его дал — именно этот хэш сверялся при скачивании).
+    async fn start_catalog_update_download(&self, id: &str) -> Result<(DownloadJobView, Option<String>)> {
         // Не создаём второе задание для уже скачиваемого драйвера: иначе его установщик
         // может запуститься дважды (обычная загрузка с автоустановкой + пакетная задача).
         let already_active = || {
@@ -1005,10 +1020,41 @@ impl AppService {
             false,
             &target_dir,
         );
-        self.downloads.start(req)
+        let view = self.downloads.start(req)?;
+        Ok((view, expected_sha))
+    }
+
+    /// Публичный признак активного пакетного задания драйверов (используется из `src-tauri`).
+    pub fn is_driver_job_running(&self) -> bool {
+        self.driver_job_running.load(Ordering::SeqCst)
+    }
+
+    /// Запросить отмену текущего пакетного задания драйверов.
+    /// Возвращает `true`, если задание действительно выполнялось.
+    pub fn cancel_driver_update_job(&self) -> bool {
+        if !self.driver_job_running.load(Ordering::SeqCst) {
+            return false;
+        }
+        self.driver_job_cancel.lock().cancel();
+        // Если сейчас качается каталожный пункт задания — отменяем и его скачивание сразу.
+        let downloading_item = {
+            let state = self.driver_updater.read();
+            state.job.as_ref().and_then(|job| {
+                job.items
+                    .iter()
+                    .find(|item| item.source == SOURCE_CATALOG && item.state == "downloading")
+                    .map(|item| item.source_id.clone())
+            })
+        };
+        if let Some(source_id) = downloading_item
+            && let Some(view) = self.downloads.active_for_item(&source_id) {
+                let _ = self.downloads.cancel(&view.id);
+            }
+        true
     }
 
     async fn run_driver_update_job(&self, job_id: String) {
+        let cancel = self.driver_job_cancel.lock().clone();
         let items = {
             let state = self.driver_updater.read();
             match state.job.as_ref() {
@@ -1019,15 +1065,15 @@ impl AppService {
         let Some(items) = items else { return };
 
         // 1. Драйверы Windows Update — одним elevated-вызовом helper-скрипта.
+        // Отмена во время самого WUA-вызова не обрывает named pipe и не убивает elevated-процесс
+        // (это повредило бы установку на полпути): запрос применяется сразу после завершения вызова.
         let wua_targets: Vec<(String, String)> = items
             .iter()
             .filter(|item| item.source == SOURCE_WINDOWS_UPDATE)
-            .filter_map(|item| {
-                driver_updates::is_valid_wua_guid(&item.source_id)
-                    .then(|| (item.id.clone(), item.source_id.clone()))
-            })
+            .filter(|item| !driver_updates::is_manual_report_item(item))
+            .filter(|&item| driver_updates::is_valid_wua_guid(&item.source_id)).map(|item| (item.id.clone(), item.source_id.clone()))
             .collect();
-        if !wua_targets.is_empty() {
+        if !wua_targets.is_empty() && !cancel.is_cancelled() {
             let result = driver_updates::wua::apply_driver_updates(
                 &self.paths.data_dir,
                 &self.paths.cache_dir,
@@ -1041,6 +1087,7 @@ impl AppService {
             )
             .await;
             if let Err(message) = result {
+                let cancelled = cancel.is_cancelled();
                 self.update_driver_job(&job_id, |job| {
                     for item in job
                         .items
@@ -1048,22 +1095,32 @@ impl AppService {
                         .filter(|item| item.source == SOURCE_WINDOWS_UPDATE)
                     {
                         if !driver_updates::is_terminal_state(&item.state) {
-                            item.state = "error".to_string();
                             item.progress = 100;
-                            item.error = Some(message.clone());
+                            if cancelled {
+                                item.state = driver_updates::STATE_CANCELLED.to_string();
+                                item.error = None;
+                            } else {
+                                item.state = "error".to_string();
+                                item.error = Some(message.clone());
+                            }
                         }
                     }
                 });
             }
         }
 
-        // 2. Обновления каталога: последовательная загрузка и запуск установщика.
+        // 2. Обновления каталога: последовательная загрузка, проверка SHA-256 и ожидание установщика.
         let catalog_items: Vec<DriverUpdateItem> = items
             .iter()
             .filter(|item| item.source == SOURCE_CATALOG)
+            .filter(|item| !driver_updates::is_manual_report_item(item))
             .cloned()
             .collect();
         for target in catalog_items {
+            if cancel.is_cancelled() {
+                break;
+            }
+
             self.update_driver_job(&job_id, |job| {
                 if let Some(item) = job.items.iter_mut().find(|item| item.id == target.id) {
                     item.state = "downloading".to_string();
@@ -1074,20 +1131,24 @@ impl AppService {
 
             let started = std::time::Instant::now();
             let resolved = self.start_catalog_update_download(&target.source_id).await;
-            let download_result = match resolved {
-                Ok(job) => {
+            let download_result: std::result::Result<(DownloadJobView, Option<String>), String> = match resolved {
+                Ok((dl_job, expected_sha)) => {
                     let timeout = std::time::Duration::from_secs(30 * 60);
                     loop {
+                        if cancel.is_cancelled() {
+                            let _ = self.downloads.cancel(&dl_job.id);
+                            break Err("загрузка отменена пользователем".to_string());
+                        }
                         if started.elapsed() > timeout {
-                            let _ = self.downloads.cancel(&job.id);
+                            let _ = self.downloads.cancel(&dl_job.id);
                             break Err("превышен таймаут загрузки драйвера из каталога".to_string());
                         }
-                        let Some(view) = self.downloads.get(&job.id) else {
+                        let Some(view) = self.downloads.get(&dl_job.id) else {
                             break Err("задание загрузки драйвера пропало".to_string());
                         };
                         let state = view.state.clone();
                         match state.as_str() {
-                            "completed" => break Ok(view),
+                            "completed" => break Ok((view, expected_sha)),
                             "error" => {
                                 break Err(view
                                     .error
@@ -1098,19 +1159,17 @@ impl AppService {
                             _ => {
                                 let progress = match view.total {
                                     Some(total) if total > 0 => {
-                                        5 + ((view.received.min(total) * 60) / total) as u8
+                                        5 + ((view.received.min(total) * 80) / total) as u8
                                     }
                                     _ => 5,
                                 };
                                 self.update_driver_job(&job_id, |job| {
                                     if let Some(item) =
                                         job.items.iter_mut().find(|item| item.id == target.id)
-                                    {
-                                        if item.state != "downloading" || item.progress != progress {
+                                        && (item.state != "downloading" || item.progress != progress) {
                                             item.state = "downloading".to_string();
                                             item.progress = progress;
                                         }
-                                    }
                                 });
                                 tokio::time::sleep(std::time::Duration::from_millis(200)).await;
                             }
@@ -1121,7 +1180,24 @@ impl AppService {
             };
 
             match download_result {
-                Ok(view) => {
+                Ok((view, expected_sha)) if !cancel.is_cancelled() => {
+                    let file_path = view.file_path.as_deref().map(PathBuf::from).filter(|p| p.is_file());
+                    let can_auto = expected_sha.is_some()
+                        && library::is_batch_installer_filename(&view.filename)
+                        && file_path.is_some();
+                    if !can_auto {
+                        self.update_driver_job(&job_id, |job| {
+                            if let Some(item) = job.items.iter_mut().find(|item| item.id == target.id) {
+                                item.state = driver_updates::STATE_MANUAL_REQUIRED.to_string();
+                                item.progress = 100;
+                                item.error = Some(
+                                    "Файл скачан без проверенного SHA-256 или не является установщиком (.exe/.msi) — запустите его вручную из Библиотеки"
+                                        .to_string(),
+                                );
+                            }
+                        });
+                        continue;
+                    }
                     self.update_driver_job(&job_id, |job| {
                         if let Some(item) = job.items.iter_mut().find(|item| item.id == target.id) {
                             item.state = "installing".to_string();
@@ -1129,45 +1205,127 @@ impl AppService {
                             item.error = None;
                         }
                     });
-                    let launch_result = match view.file_path.as_deref() {
-                        Some(path) => library::launch_file(Path::new(path)),
-                        None => self.library_open(&view.filename),
-                    };
-                    match launch_result {
-                        Ok(()) => self.update_driver_job(&job_id, |job| {
-                            if let Some(item) =
-                                job.items.iter_mut().find(|item| item.id == target.id)
-                            {
-                                item.state = "launched".to_string();
-                                item.progress = 100;
-                                item.error = None;
+                    let file_path = file_path.expect("проверено в can_auto");
+                    // Пользователь видит окно установщика и сам подтверждает шаги; мы ждём код выхода.
+                    // Отмена задания во время уже запущенного GUI-установщика его НЕ убивает:
+                    // установщик доводит запись драйвера до конца, а следующий пункт мы не начнём.
+                    let wait_result = library::install_file_and_wait(
+                        &file_path,
+                        std::time::Duration::from_secs(20 * 60),
+                    )
+                    .await;
+                    self.update_driver_job(&job_id, |job| {
+                        if let Some(item) = job.items.iter_mut().find(|item| item.id == target.id) {
+                            item.progress = 100;
+                            match wait_result {
+                                Ok(0) => {
+                                    item.state = "installed".to_string();
+                                    item.error = None;
+                                }
+                                Ok(3010) => {
+                                    item.state = "reboot_required".to_string();
+                                    item.requires_reboot = true;
+                                    item.error = None;
+                                }
+                                Ok(1602) => {
+                                    item.state = "error".to_string();
+                                    item.error = Some("установка отменена пользователем (код 1602)".to_string());
+                                }
+                                Ok(code) => {
+                                    item.state = "error".to_string();
+                                    item.error = Some(format!("установщик завершился с кодом {code}"));
+                                }
+                                Err(err) => {
+                                    item.state = "error".to_string();
+                                    item.error = Some(format!("не удалось установить драйвер: {err}"));
+                                }
                             }
-                        }),
-                        Err(err) => self.update_driver_job(&job_id, |job| {
-                            if let Some(item) =
-                                job.items.iter_mut().find(|item| item.id == target.id)
-                            {
-                                item.state = "error".to_string();
-                                item.progress = 100;
-                                item.error = Some(format!("не удалось установить драйвер: {err}"));
-                            }
-                        }),
-                    }
+                        }
+                    });
                 }
-                Err(message) => self.update_driver_job(&job_id, |job| {
-                    if let Some(item) = job.items.iter_mut().find(|item| item.id == target.id) {
-                        item.state = "error".to_string();
-                        item.progress = 100;
-                        item.error = Some(format!("не удалось установить драйвер: {message}"));
-                    }
-                }),
+                Ok(_) => {
+                    // Отмена пришла сразу после завершения скачивания — установщик не запускаем.
+                    self.update_driver_job(&job_id, |job| {
+                        if let Some(item) = job.items.iter_mut().find(|item| item.id == target.id) {
+                            item.state = driver_updates::STATE_CANCELLED.to_string();
+                            item.progress = 100;
+                            item.error = None;
+                        }
+                    });
+                }
+                Err(message) => {
+                    let cancelled = cancel.is_cancelled() || message.contains("отменен");
+                    self.update_driver_job(&job_id, |job| {
+                        if let Some(item) = job.items.iter_mut().find(|item| item.id == target.id) {
+                            item.progress = 100;
+                            if cancelled {
+                                item.state = driver_updates::STATE_CANCELLED.to_string();
+                                item.error = None;
+                            } else {
+                                item.state = "error".to_string();
+                                item.error = Some(format!("не удалось установить драйвер: {message}"));
+                            }
+                        }
+                    });
+                }
             }
         }
 
+        // Оставшиеся нетронутыми (например при отмене в очереди) переводим в cancelled.
+        if cancel.is_cancelled() {
+            self.update_driver_job(&job_id, driver_updates::cancel_incomplete_items);
+        }
+
+        // Снимаем флаг выполнения и закрываем задание.
         self.update_driver_job(&job_id, |job| {
             job.running = false;
             job.finished_at = Some(now_iso());
         });
+
+        // Чистим отчёт от подтверждённо установленных пунктов и синхронизируем кэш,
+        // чтобы счётчики «Найдено обновлений» не показывали уже установленное до следующего скана.
+        // Каталожные карточки получают обновлённую установленную версию в scan (иначе после сброса
+        // job фронт снова посчитает их update_available). Событие DriverScanFinished здесь НЕ шлём:
+        // оно в App.tsx сбрасывает `job: null` и стёрло бы итоговую карточку результата задания.
+        let finished_job = self.driver_updater.read().job.clone();
+        if let Some(job) = finished_job {
+            let done: Vec<DriverUpdateItem> = job
+                .items
+                .iter()
+                .filter(|i| matches!(i.state.as_str(), "installed" | "reboot_required"))
+                .cloned()
+                .collect();
+            if !done.is_empty() {
+                let report_snapshot = {
+                    let mut state = self.driver_updater.write();
+                    for d in &done {
+                        state.report.items.retain(|r| {
+                            r.id != d.id && !(r.source == d.source && r.source_id == d.source_id)
+                        });
+                    }
+                    state.report.clone()
+                };
+                {
+                    let mut scan_report = self.scan.write();
+                    for d in done.iter().filter(|i| i.source == SOURCE_CATALOG) {
+                        if let Some(version) = &d.version
+                            && let Some(m) = scan_report.drivers.get_mut(&d.source_id) {
+                                m.installed = true;
+                                m.version = Some(version.clone());
+                            }
+                    }
+                    let _ = scan::save_scan_cache(&self.paths, &scan_report);
+                }
+                if let Ok(json) = serde_json::to_vec(&report_snapshot) {
+                    let _ = crate::util::atomic_write(&self.paths.driver_scan_cache_file(), &json);
+                }
+                // Дополнительно шлём CatalogReloaded: фронт перечитает bootstrap и увидит новые
+                // версии установленных драйверов в `drivers`, не теряя завершённый `job`.
+                self.bus.emit(AppEvent::CatalogReloaded {
+                    generated_at: self.catalog.read().generated_at.clone(),
+                });
+            }
+        }
     }
 
     async fn resolve_for_download(&self, id: &str) -> Result<(CatalogItem, ResolvedRelease)> {
@@ -1185,7 +1343,10 @@ impl AppService {
         let discovery = self.discovery.read().clone();
         let outcome = discovery.resolve(&item, false).await;
         match outcome.release {
-            Some(release) => Ok((item, release)),
+            Some(release) => {
+                validate_https_download_url(&release.url)?;
+                Ok((item, release))
+            }
             None => Err(UtilError::other(outcome.error.unwrap_or_else(|| "не удалось найти ссылку на загрузку".to_string()))),
         }
     }
@@ -1233,7 +1394,7 @@ impl AppService {
 
     /// Скачать произвольный URL (CLI `--download`).
     pub fn download_url(&self, url: &str, filename_hint: Option<&str>) -> Result<DownloadJobView> {
-        validate_http_url(url)?;
+        validate_https_download_url(url)?;
         let derived = filename_hint
             .map(|s| s.to_string())
             .or_else(|| crate::discovery::filename_from_url(url))
@@ -1325,9 +1486,11 @@ impl AppService {
     }
 
     fn library_file_path(&self, filename: &str) -> Result<PathBuf> {
+        let safe = library::safe_library_name(filename)
+            .map_err(|_| UtilError::other("недопустимое имя файла"))?;
         let dir = self.library_dir();
-        let path = dir.join(filename);
-        if filename.contains('/') || filename.contains('\\') || filename.contains(':') || !path_within(&dir, &path) {
+        let path = dir.join(&safe);
+        if !path_within(&dir, &path) {
             return Err(UtilError::other("недопустимый путь файла"));
         }
         if !path.is_file() {
@@ -1343,14 +1506,27 @@ impl AppService {
     }
 
     pub fn library_extract(&self, filename: &str) -> Result<PathBuf> {
+        if self
+            .extract_running
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err(UtilError::Busy("распаковка архива".to_string()));
+        }
+        let _running_guard = scopeguard(&self.extract_running);
         let path = self.library_file_path(filename)?;
         let dest_root = self.library_dir().join("Extracted");
         let cancel = Arc::new(AtomicBool::new(false));
         *self.extract_cancel.lock() = Some(cancel.clone());
+        struct ExtractSlotGuard<'a>(&'a Mutex<Option<Arc<AtomicBool>>>);
+        impl Drop for ExtractSlotGuard<'_> {
+            fn drop(&mut self) {
+                *self.0.lock() = None;
+            }
+        }
+        let _slot_guard = ExtractSlotGuard(&self.extract_cancel);
         // Уведомление показывает фронтенд после успешного ответа команды.
-        let result = rarchive_extract::extract_archive_cancellable(&path, &dest_root, cancel.as_ref());
-        *self.extract_cancel.lock() = None;
-        result
+        rarchive_extract::extract_archive_cancellable(&path, &dest_root, cancel.as_ref())
     }
 
     /// Запросить отмену текущей распаковки архива. Возвращает true, если распаковка шла.
@@ -1402,7 +1578,8 @@ impl AppService {
         let filename = release.filename_or_default(&format!("{}-setup.exe", item.id));
         let target_dir = self.downloads_dir();
         let client = HyperDownloadClient::connect(&exe, &target_dir).await?;
-        let gid = client.add_uri(&release.url, &target_dir, &filename, release.sha256.as_deref()).await?;
+        let normalized_sha = release.sha256.as_deref().and_then(normalize_sha256);
+        let gid = client.add_uri(&release.url, &target_dir, &filename, normalized_sha.as_deref()).await?;
         self.refresh_tools().await;
         self.bus.emit(AppEvent::Toast {
             level: "success".to_string(),
@@ -1416,11 +1593,10 @@ impl AppService {
         if gid.is_empty() || !gid.chars().all(|c| c.is_ascii_hexdigit()) {
             return Err(UtilError::other("некорректный GID HyperDownload"));
         }
-        if let Some(exe) = rustyfiles::detect_rustyfiles(&self.settings.read()) {
-            if rustyfiles::follow_hyperdownload_in_rustyfiles(&exe, gid).is_ok() {
+        if let Some(exe) = rustyfiles::detect_rustyfiles(&self.settings.read())
+            && rustyfiles::follow_hyperdownload_in_rustyfiles(&exe, gid).is_ok() {
                 return Ok(());
             }
-        }
         // rustyfiles недоступен — открываем папку загрузок в Проводнике.
         rustyfiles::open_folder_in_explorer(&self.downloads_dir())
     }
@@ -1454,6 +1630,16 @@ impl AppService {
 
     pub async fn download_app_update(&self) -> Result<PathBuf> {
         let _guard = self.update_download_mutex.lock().await;
+        let token = CancellationToken::new();
+        *self.update_download_cancel.lock() = Some(token.clone());
+        struct CancelTokenGuard<'a>(&'a Mutex<Option<CancellationToken>>);
+        impl Drop for CancelTokenGuard<'_> {
+            fn drop(&mut self) {
+                *self.0.lock() = None;
+            }
+        }
+        let _token_guard = CancelTokenGuard(&self.update_download_cancel);
+
         let cached = { self.app_update.read().clone() };
         let info = match cached {
             Some(info) => info,
@@ -1467,10 +1653,10 @@ impl AppService {
         let progress: Arc<dyn Fn(u64, Option<u64>) + Send + Sync> = Arc::new(move |received, total| {
             bus.emit(AppEvent::AppUpdateProgress { received, total, state: "downloading".to_string() });
         });
-        let result = updates::download_update(&info, &dir, progress).await;
+        let result = updates::download_update_cancellable(&info, &dir, progress, &token).await;
         match &result {
             Ok(path) => {
-                let expected_sha = info.asset_sha256.as_deref().and_then(crate::util::normalize_sha256);
+                let expected_sha = info.asset_sha256.as_deref().and_then(normalize_sha256);
                 *self.last_update_installer.write() = Some(UpdateInstaller {
                     path: path.clone(),
                     sha256: expected_sha,
@@ -1481,19 +1667,68 @@ impl AppService {
                     state: "ready".to_string(),
                 });
             }
-            Err(err) => self.bus.emit(AppEvent::AppUpdateProgress {
-                received: 0,
-                total: info.asset_size,
-                state: format!("error: {err}"),
-            }),
+            Err(err) => {
+                let text = err.to_string();
+                let state = if token.is_cancelled() || text.contains("отменена") {
+                    format!("error: скачивание обновления отменено ({text})")
+                } else {
+                    format!("error: {text}")
+                };
+                self.bus.emit(AppEvent::AppUpdateProgress {
+                    received: 0,
+                    total: info.asset_size,
+                    state,
+                });
+            }
         }
         result
     }
 
-    /// Запуск установщика обновления: только последний скачанный файл, с проверкой SHA-256 (если известен).
+    /// Отменить текущее скачивание обновления приложения (если оно идёт).
+    pub fn cancel_app_update_download(&self) -> bool {
+        if let Some(token) = self.update_download_cancel.lock().as_ref() {
+            token.cancel();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// True, если текущий процесс — установленная копия UTILHELP (не dev-сборка из `target/`)
+    /// и запущена именно из зарегистрированной папки установки (`InstallLocation`).
+    pub fn can_self_update_in_place() -> bool {
+        if autostart::is_dev_executable() {
+            return false;
+        }
+        let Ok(exe) = std::env::current_exe() else { return false };
+        let Some(dir) = installed_location() else { return false };
+        is_inside_dir(&exe, &dir)
+    }
+
+    /// Запуск установщика обновления: только последний скачанный файл, обязательная проверка SHA-256.
+    /// Обновление на месте работает только для копии, запущенной из папки установки; dev-сборка и
+    /// случайная копия с Рабочего стола получают понятную ошибку (и приложение НЕ закрывается).
     pub fn install_app_update(&self, path: &str) -> Result<()> {
         let path = self.verify_update_installer(path)?;
-        updates::launch_update_installer(&path)
+        if autostart::is_dev_executable() {
+            return Err(UtilError::other(
+                "Запущена сборка из папки разработки: обновите её через сборку (npx tauri build) или скачайте установщик со страницы релиза",
+            ));
+        }
+        let exe = std::env::current_exe()
+            .map_err(|e| UtilError::other(format!("не удалось определить путь текущего exe: {e}")))?;
+        let install_dir = installed_location();
+        let target_dir = match &install_dir {
+            Some(dir) if is_inside_dir(&exe, dir) => Some(dir.clone()),
+            _ => None,
+        };
+        if target_dir.is_none() {
+            return Err(UtilError::other(format!(
+                "Текущий файл запущен не из установленной папки UTILHELP ({}). Скачайте установщик и запустите его вручную для обновления установленной копии, либо откройте страницу релиза",
+                exe.display()
+            )));
+        }
+        updates::launch_update_installer_for(&path, target_dir.as_deref())
     }
 
     fn verify_update_installer(&self, path: &str) -> Result<PathBuf> {
@@ -1514,11 +1749,15 @@ impl AppService {
         if !path.is_file() {
             return Err(UtilError::NotFound(format!("установщик не найден: {}", path.display())));
         }
-        if let Some(expected) = stored.sha256.as_deref().and_then(crate::util::normalize_sha256) {
-            let actual = crate::util::sha256_file(&path)?;
-            if !actual.eq_ignore_ascii_case(&expected) {
-                return Err(UtilError::other("SHA-256 установщика обновления не совпадает"));
-            }
+        // Без подтверждённого SHA-256 запуск установщика обновления запрещён.
+        let expected = stored
+            .sha256
+            .as_deref()
+            .and_then(normalize_sha256)
+            .ok_or_else(|| UtilError::other("SHA-256 обновления не подтверждён"))?;
+        let actual = crate::util::sha256_file(&path)?;
+        if !actual.eq_ignore_ascii_case(&expected) {
+            return Err(UtilError::other("SHA-256 установщика обновления не совпадает"));
         }
         Ok(path)
     }
@@ -1625,7 +1864,50 @@ fn load_driver_scan_cache(paths: &AppPaths) -> Option<DriverScanReport> {
     let bytes = std::fs::read(paths.driver_scan_cache_file()).ok()?;
     let text = String::from_utf8(bytes).ok()?;
     let text = text.trim_start_matches('\u{feff}');
-    serde_json::from_str::<DriverScanReport>(text).ok()
+    let mut report = serde_json::from_str::<DriverScanReport>(text).ok()?;
+    // Кэш старше 24 часов не подсовываем как актуальную сводку (фронт сделает свежий скан).
+    let fresh_enough = crate::util::parse_iso_age_hours(&report.scanned_at)
+        .map(|age| (-1.0..=24.0).contains(&age))
+        .unwrap_or(true);
+    if !fresh_enough {
+        return None;
+    }
+    // Из старого кэша вычищаем ручные позиции (AMD), которые нельзя ставить пакетно.
+    report.items.retain(|item| !driver_updates::is_manual_report_item(item));
+    Some(report)
+}
+
+/// Папка установки UTILHELP из реестра (`InstallLocation`, иначе родитель `UninstallString`).
+#[cfg(windows)]
+fn installed_location() -> Option<PathBuf> {
+    let key = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+        .open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\UTILHELP")
+        .ok()?;
+    if let Ok(raw) = key.get_value::<String, _>("InstallLocation") {
+        let cleaned = crate::util::clean_quoted(&raw);
+        if !cleaned.is_empty() {
+            return Some(PathBuf::from(cleaned));
+        }
+    }
+    let unins = key.get_value::<String, _>("UninstallString").ok()?;
+    let unins = PathBuf::from(crate::util::clean_quoted(&unins));
+    unins.parent().map(Path::to_path_buf)
+}
+
+#[cfg(not(windows))]
+fn installed_location() -> Option<PathBuf> {
+    None
+}
+
+/// Проверка, что `exe` лежит непосредственно внутри `dir` (сравнение canonicalize, регистронезависимое).
+fn is_inside_dir(exe: &Path, dir: &Path) -> bool {
+    let Ok(exe_canon) = exe.canonicalize() else { return false };
+    let Ok(dir_canon) = dir.canonicalize() else { return false };
+    exe_canon.starts_with(&dir_canon)
+        && exe_canon
+            .strip_prefix(&dir_canon)
+            .map(|rel| !rel.as_os_str().is_empty() && !rel.to_string_lossy().contains(['\\', '/']))
+            .unwrap_or(false)
 }
 
 /// Автоустановка разрешена только при включённой настройке, установщике и проверенном SHA-256.
@@ -1662,6 +1944,19 @@ impl Drop for FlagGuard<'_> {
 
 fn scopeguard(flag: &AtomicBool) -> FlagGuard<'_> {
     FlagGuard { flag }
+}
+
+/// Сбрасывает и атомарный `driver_scanning`, и флаг `driver_updater.scanning` даже при drop future.
+struct DriverScanFlagGuard<'a> {
+    flag: &'a AtomicBool,
+    state: &'a RwLock<DriverUpdaterState>,
+}
+
+impl Drop for DriverScanFlagGuard<'_> {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::SeqCst);
+        self.state.write().scanning = false;
+    }
 }
 
 async fn refresh_remote_catalog_file(paths: &AppPaths, settings: &AppSettings, force: bool) -> RemoteRefresh {
@@ -1887,6 +2182,9 @@ mod tests {
             update_download_mutex: tokio::sync::Mutex::new(()),
             last_update_installer: RwLock::new(None),
             extract_cancel: Mutex::new(None),
+            extract_running: AtomicBool::new(false),
+            update_download_cancel: Mutex::new(None),
+            driver_job_cancel: Mutex::new(CancellationToken::new()),
         };
         (service, rx)
     }
@@ -2388,14 +2686,13 @@ mod tests {
 
         let mut saw_error_toast = false;
         while let Ok(event) = rx.try_recv() {
-            if let AppEvent::Toast { level, title, message } = event {
-                if level == "error"
+            if let AppEvent::Toast { level, title, message } = event
+                && level == "error"
                     && title == "Сервер UTILHELP"
                     && message.contains("Не удалось обновить данные с сервера")
                 {
                     saw_error_toast = true;
                 }
-            }
         }
         assert!(saw_error_toast, "должен быть error-тост о недоступном сервере");
 
@@ -2565,7 +2862,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let paths = AppPaths::for_root(&root);
         let report = DriverScanReport {
-            scanned_at: "2026-12-20T12:00:00+03:00".into(),
+            scanned_at: now_iso(),
             installed_count: 3,
             items: vec![],
             warnings: vec!["wua_unavailable: test".into()],
@@ -2574,6 +2871,61 @@ mod tests {
         crate::util::atomic_write(&paths.driver_scan_cache_file(), &json).unwrap();
         let loaded = load_driver_scan_cache(&paths).expect("кэш должен прочитаться");
         assert_eq!(loaded, report);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn driver_scan_cache_rejects_stale_and_manual_items() {
+        let root = std::env::temp_dir().join(format!("uh-driver-cache-ttl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let paths = AppPaths::for_root(&root);
+        std::fs::create_dir_all(paths.driver_scan_cache_file().parent().unwrap()).unwrap();
+
+        // Свежий кэш с AMD-пунктом: AMD отфильтровывается при загрузке.
+        let mut manual_item = driver_updates::normalize_wua_update(
+            &driver_updates::RawWuaUpdate {
+                update_id: "12345678-1234-1234-1234-1234567890ab".into(),
+                title: "Acme - USB - 1.0.0".into(),
+                ..Default::default()
+            },
+            &[],
+        )
+        .unwrap();
+        manual_item.id = "catalog:amd-adrenalin".into();
+        manual_item.source = SOURCE_CATALOG.into();
+        manual_item.source_id = "amd-adrenalin".into();
+        let fresh = DriverScanReport {
+            scanned_at: now_iso(),
+            installed_count: 1,
+            items: vec![manual_item],
+            warnings: vec![],
+        };
+        let json = serde_json::to_vec(&fresh).unwrap();
+        crate::util::atomic_write(&paths.driver_scan_cache_file(), &json).unwrap();
+        let loaded = load_driver_scan_cache(&paths).unwrap();
+        assert!(loaded.items.is_empty());
+
+        // Старый кэш (>24 ч) игнорируется.
+        let stale = DriverScanReport {
+            scanned_at: "2020-01-01T00:00:00Z".into(),
+            ..fresh
+        };
+        let json = serde_json::to_vec(&stale).unwrap();
+        crate::util::atomic_write(&paths.driver_scan_cache_file(), &json).unwrap();
+        assert!(load_driver_scan_cache(&paths).is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn is_inside_dir_matches_direct_children_only() {
+        let root = std::env::temp_dir().join(format!("uh-inside-dir-{}", std::process::id()));
+        let app_dir = root.join("App");
+        std::fs::create_dir_all(app_dir.join("sub")).unwrap();
+        let exe = app_dir.join("utilhelp.exe");
+        std::fs::write(&exe, b"x").unwrap();
+        assert!(is_inside_dir(&exe, &app_dir));
+        assert!(!is_inside_dir(&app_dir.join("sub").join("utilhelp.exe"), &app_dir));
+        assert!(!is_inside_dir(&root.join("utilhelp.exe"), &app_dir));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2599,8 +2951,8 @@ mod tests {
             println!("pending WUA-обновлений сейчас нет — проверена только каталожная часть");
         } else {
             println!("WUA-обновлений: {}", wua.len());
-            if let Some(mediatek) = wua.iter().find(|i| i.name.contains("MediaTek PreLoader")) {
-                assert_eq!(mediatek.kind, "missing");
+            for item in &wua {
+                assert_eq!(item.kind, "outdated");
             }
             if let Some(voice) = wua.iter().find(|i| i.name.contains("Voice Clarity")) {
                 assert_eq!(voice.kind, "outdated");

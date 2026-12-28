@@ -123,6 +123,9 @@ fn compile_rules(rules: &crate::model::MatchRules) -> CompiledRules {
     }
 }
 
+/// При совпадении разных правил выигрывает более раннее в `match.names` (автор каталога
+/// ставит более точное правило первым: например `^NVIDIA App.*` раньше `^NVIDIA .*Graphics Driver.*`,
+/// иначе версия драйвера 32.x перезаписала бы версию приложения 11.x).
 /// При совпадении одного и того же правила выбираем более новую установленную версию
 /// (например, два Visual C++ 2013: 12.0.30501 и 12.0.40664).
 fn prefer_candidate(candidate: &Candidate, current: &Candidate) -> bool {
@@ -139,31 +142,28 @@ fn prefer_candidate(candidate: &Candidate, current: &Candidate) -> bool {
 }
 
 fn best_match(rules: &CompiledRules, candidates: &[Candidate]) -> InstalledMatch {
-    let mut best: Option<(&Candidate, usize, usize)> = None; // candidate, index правила, длина шаблона
+    let mut best: Option<(&Candidate, usize)> = None; // candidate, index правила
     for candidate in candidates {
         for (idx, re) in rules.names.iter().enumerate() {
             if !re.is_match(&candidate.name) {
                 continue;
             }
-            let pattern_len = re.as_str().len();
             let replace = match best {
                 None => true,
-                Some((best_c, best_idx, best_score)) => {
+                Some((best_c, best_idx)) => {
                     if idx != best_idx {
-                        // Более длинный шаблон = более точное совпадение (как и раньше).
-                        pattern_len > best_score
+                        idx < best_idx
                     } else {
-                        // Одно правило: решает установленная версия, затем длина имени.
                         prefer_candidate(candidate, best_c)
                     }
                 }
             };
             if replace {
-                best = Some((candidate, idx, pattern_len));
+                best = Some((candidate, idx));
             }
         }
     }
-    if let Some((candidate, _, _)) = best {
+    if let Some((candidate, _)) = best {
         return InstalledMatch {
             installed: true,
             name: Some(candidate.name.clone()),
@@ -295,6 +295,31 @@ mod tests {
         assert_eq!(matches["nvidia-app"].version.as_deref(), Some("32.0.15.6094"));
         assert!(!matches["amd-adrenalin"].installed);
         assert!(!matches["amd-ryzen-master"].installed);
+    }
+
+    #[test]
+    fn earlier_rule_wins_over_longer_regex_for_nvidia_app() {
+        let catalog = Catalog::from_json_str(crate::catalog::BUILTIN_CATALOG).unwrap();
+        // Драйвер в списке идёт первым, а NVIDIA App — последней: порядок кандидатов не важен.
+        let drivers = vec![driver("NVIDIA GeForce RTX 5060", Some("32.0.15.6094"))];
+        let installed = vec![program("NVIDIA App", Some("11.0.9.603"), Some("C:\\NVIDIA App"))];
+        let (_, matches) = match_catalog(&catalog, &installed, &drivers, &HardwareInfo::empty());
+        assert_eq!(matches["nvidia-app"].version.as_deref(), Some("11.0.9.603"));
+        assert_eq!(matches["nvidia-app"].name.as_deref(), Some("NVIDIA App"));
+
+        // Прямой тест best_match: короткое раннее правило бьёт более длинное позднее.
+        let rules = CompiledRules {
+            names: vec![
+                Regex::new(r"^NVIDIA App").unwrap(),
+                Regex::new(r"^NVIDIA .*Graphics Driver.*").unwrap(),
+            ],
+            exes: vec![],
+        };
+        let candidates = vec![
+            Candidate { name: "NVIDIA GeForce Graphics Driver".into(), version: Some("32.0".into()), location: None },
+            Candidate { name: "NVIDIA App".into(), version: Some("11.0".into()), location: None },
+        ];
+        assert_eq!(best_match(&rules, &candidates).version.as_deref(), Some("11.0"));
     }
 
     #[test]

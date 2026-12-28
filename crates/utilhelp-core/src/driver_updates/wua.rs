@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::windows::named_pipe::ServerOptions;
 use tokio::process::Command;
 use tokio::sync::oneshot;
@@ -19,7 +19,11 @@ use tokio::sync::oneshot;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const SCRIPT_SOURCE: &str = include_str!("wua_helper.ps1");
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(120);
+/// Ожидание подключения клиента к pipe после старта скрипта (UAC + старт PS + первый статус).
+const PIPE_CONNECT_TIMEOUT: Duration = Duration::from_secs(300);
 const APPLY_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+/// Лимит одной строки JSON в pipe (защита от бесконечного потока мусора).
+const MAX_PIPE_LINE_BYTES: usize = 64 * 1024;
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 /// Код выхода elevated-обёртки при отказе UAC или ошибке запуска.
 const EXIT_UAC_DENIED: i32 = 2;
@@ -191,6 +195,8 @@ pub async fn search_driver_updates(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
+        // Поиск непривилегированный: при отмене/закрытии приложения процесс не должен висеть.
+        .kill_on_drop(true)
         .creation_flags(CREATE_NO_WINDOW);
 
     let mut child = command
@@ -321,11 +327,17 @@ pub async fn apply_driver_updates<F: FnMut(&HelperStateFile) + Send>(
         let _ = stdin.shutdown().await;
     }
 
-    let started = Instant::now();
     let (tx, mut rx) = oneshot::channel();
     let connect_task = tokio::spawn(async move {
-        let result = server.connect().await;
-        let _ = tx.send((result, server));
+        let result = tokio::time::timeout(PIPE_CONNECT_TIMEOUT, server.connect()).await;
+        let mapped = match result {
+            Ok(inner) => inner,
+            Err(_) => Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "таймаут 5 минут ожидания подключения к каналу статуса WUA",
+            )),
+        };
+        let _ = tx.send((mapped, server));
     });
 
     let mut connected_server = None;
@@ -340,11 +352,14 @@ pub async fn apply_driver_updates<F: FnMut(&HelperStateFile) + Send>(
                         break;
                     }
                     Ok((Err(e), _)) => {
+                        connect_task.abort();
+                        // До подключения pipe elevated-установка ещё не началась: снимаем локальный wrapper.
                         let _ = child.kill().await;
                         let _ = child.wait().await;
                         return Err(format!("Ошибка подключения канала статуса WUA: {e}"));
                     }
                     Err(_) => {
+                        connect_task.abort();
                         let _ = child.kill().await;
                         let _ = child.wait().await;
                         return Err("Задача канала статуса WUA завершилась".to_string());
@@ -365,12 +380,6 @@ pub async fn apply_driver_updates<F: FnMut(&HelperStateFile) + Send>(
                         return Err(format!("Ошибка ожидания WUA helper: {e}"));
                     }
                 }
-                if started.elapsed() >= APPLY_TIMEOUT {
-                    connect_task.abort();
-                    let _ = child.kill().await;
-                    let _ = child.wait().await;
-                    return Err("Установка обновлений Windows Update превысила таймаут 20 минут".to_string());
-                }
             }
         }
     }
@@ -380,37 +389,64 @@ pub async fn apply_driver_updates<F: FnMut(&HelperStateFile) + Send>(
 
     let mut final_state: Option<HelperStateFile> = None;
     if let Some(srv) = connected_server {
-        let mut lines = BufReader::new(srv).lines();
+        // Общий 20-минутный лимит установки отсчитывается с момента установки pipe-соединения.
+        let started = Instant::now();
+        let mut reader = BufReader::new(srv);
+        // read_until НЕ cancel-safe при очистке буфера между вызовами: копим байты в одном Vec
+        // и вырезаем из него только целиком полученные строки с '\n'.
+        let mut pending: Vec<u8> = Vec::with_capacity(8192);
+        let mut chunk = [0u8; 8192];
         loop {
-            tokio::select! {
+            let read_result = tokio::select! {
                 biased;
-                line = lines.next_line() => {
-                    match line {
-                        Ok(Some(text)) => {
-                            if let Ok(state) = serde_json::from_str::<HelperStateFile>(&text) {
+                res = tokio::io::AsyncReadExt::read(&mut reader, &mut chunk) => Some(res),
+                _ = tokio::time::sleep(POLL_INTERVAL) => None,
+            };
+            if let Some(res) = read_result {
+                match res {
+                    Ok(0) => {
+                        // Pipe закрылся: дочитываем возможную последнюю строку без '\n'.
+                        let tail = String::from_utf8_lossy(&pending);
+                        let trimmed = tail.trim();
+                        if !trimmed.is_empty()
+                            && let Ok(state) = serde_json::from_str::<HelperStateFile>(trimmed) {
+                                final_state = Some(state.clone());
+                                on_state(&state);
+                            }
+                        break;
+                    }
+                    Ok(n) => {
+                        pending.extend_from_slice(&chunk[..n]);
+                        if pending.len() > MAX_PIPE_LINE_BYTES
+                            && !pending[..MAX_PIPE_LINE_BYTES].contains(&b'\n')
+                        {
+                            return Err("Строка статуса WUA helper превышает допустимый размер (64 КБ)".to_string());
+                        }
+                        while let Some(pos) = pending.iter().position(|&b| b == b'\n') {
+                            let line_bytes: Vec<u8> = pending.drain(..=pos).collect();
+                            let text = String::from_utf8_lossy(&line_bytes);
+                            let trimmed = text.trim();
+                            if let Ok(state) = serde_json::from_str::<HelperStateFile>(trimmed) {
                                 final_state = Some(state.clone());
                                 on_state(&state);
                             }
                         }
-                        Ok(None) => break,
-                        Err(e) => {
-                            return Err(format!("Ошибка чтения канала статуса WUA: {e}"));
-                        }
+                    }
+                    Err(e) => {
+                        return Err(format!("Ошибка чтения канала статуса WUA: {e}"));
                     }
                 }
-                _ = tokio::time::sleep(POLL_INTERVAL) => {
-                    if exit_status.is_none() {
-                        match child.try_wait() {
-                            Ok(Some(status)) => exit_status = Some(status),
-                            Ok(None) => {}
-                            Err(e) => return Err(format!("Ошибка ожидания WUA helper: {e}")),
-                        }
-                    }
-                    if started.elapsed() >= APPLY_TIMEOUT {
-                        // Helper не убиваем: прерывать начатую установку Windows Update нельзя.
-                        return Err("Установка обновлений Windows Update превысила таймаут 20 минут".to_string());
-                    }
+            }
+            if exit_status.is_none() {
+                match child.try_wait() {
+                    Ok(Some(status)) => exit_status = Some(status),
+                    Ok(None) => {}
+                    Err(e) => return Err(format!("Ошибка ожидания WUA helper: {e}")),
                 }
+            }
+            if started.elapsed() >= APPLY_TIMEOUT {
+                // Helper не убиваем: прерывать начатую установку Windows Update нельзя.
+                return Err("Установка обновлений Windows Update превысила таймаут 20 минут".to_string());
             }
         }
         if exit_status.is_none() {
@@ -543,6 +579,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn wua_inline_loader_empty_live() {
+        use tokio::io::AsyncBufReadExt;
         let pipe_short = format!("utilhelp-wua-loader-{}", unique_suffix());
         let pipe_full = format!(r"\\.\pipe\{pipe_short}");
         let server = ServerOptions::new()

@@ -86,8 +86,8 @@ impl HttpCache {
     ) -> Result<CachedText> {
         let url = validate_http_url(url)?;
         let existing = self.load(key);
-        if let Some(entry) = &existing {
-            if !force && self.is_fresh(entry) && !entry.body.is_empty() {
+        if let Some(entry) = &existing
+            && !force && self.is_fresh(entry) && !entry.body.is_empty() {
                 return Ok(CachedText {
                     body: entry.body.clone(),
                     final_url: entry.final_url.clone(),
@@ -96,7 +96,6 @@ impl HttpCache {
                     fetched_at: entry.fetched_at.clone(),
                 });
             }
-        }
 
         let mut request = client.get(url.clone());
         if let Some(entry) = &existing {
@@ -150,8 +149,8 @@ impl HttpCache {
             // Протухший кэш отдаём только при временных сбоях (5xx, 429).
             // На 4xx (404, 403 и т. п.) источник считается недоступным, кэш не маскирует ошибку.
             let retryable = status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS;
-            if retryable {
-                if let Some(entry) = existing {
+            if retryable
+                && let Some(entry) = existing {
                     return Ok(CachedText {
                         body: entry.body,
                         final_url: entry.final_url,
@@ -160,14 +159,36 @@ impl HttpCache {
                         fetched_at: entry.fetched_at,
                     });
                 }
-            }
             return Err(UtilError::other(format!("HTTP {status} для {url}")));
         }
 
+        if validate_http_url(response.url().as_str()).is_err() {
+            return Err(UtilError::other("редирект привёл на недопустимый URL"));
+        }
         let etag = header_string(response.headers(), reqwest::header::ETAG);
         let last_modified = header_string(response.headers(), reqwest::header::LAST_MODIFIED);
         let final_url = response.url().to_string();
-        let body = match response.text().await {
+        // Чтение тела с потолком 10 МБ: огромный ответ не должен выедать память процесса.
+        const MAX_TEXT_BYTES: usize = 10 * 1024 * 1024;
+        let body_result: std::result::Result<String, String> = async {
+            if let Some(len) = response.content_length()
+                && len > MAX_TEXT_BYTES as u64 {
+                    return Err(format!("ответ источника слишком большой ({} байт)", len));
+                }
+            use futures_util::StreamExt;
+            let mut stream = response.bytes_stream();
+            let mut buf = Vec::new();
+            while let Some(chunk) = stream.next().await {
+                let chunk = chunk.map_err(|e| e.to_string())?;
+                if buf.len().saturating_add(chunk.len()) > MAX_TEXT_BYTES {
+                    return Err("ответ источника превышает лимит 10 МБ".to_string());
+                }
+                buf.extend_from_slice(&chunk);
+            }
+            String::from_utf8(buf).map_err(|e| format!("ответ источника не UTF-8: {e}"))
+        }
+        .await;
+        let body = match body_result {
             Ok(body) => body,
             Err(err) => {
                 if let Some(entry) = existing {
@@ -229,14 +250,38 @@ impl reqwest::dns::Resolve for Ipv4FirstResolver {
 
 const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 UTILHELP/2.0";
 
-/// Клиент для длительных загрузок: без общего таймаута, только connect timeout.
+/// Политика редиректов: до 10 переходов, без перехода с HTTPS на незащищённый HTTP
+/// (редирект на loopback разрешён для локальных тестов).
+fn safe_download_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("слишком много редиректов");
+        }
+        let url = attempt.url();
+        let ok = match url.scheme() {
+            "https" => true,
+            "http" => match url.host() {
+                Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+                Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+                Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+                None => false,
+            },
+            _ => false,
+        };
+        if ok { attempt.follow() } else { attempt.stop() }
+    })
+}
+
+/// Клиент для длительных загрузок: без общего таймаута, только connect timeout
+/// и таймаут одного чтения (на случай зависшего соединения без данных).
 pub fn build_download_client() -> reqwest::Client {
     reqwest::Client::builder()
         .user_agent(BROWSER_USER_AGENT)
         .dns_resolver(std::sync::Arc::new(Ipv4FirstResolver))
         .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(60))
         .tcp_keepalive(Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::limited(10))
+        .redirect(safe_download_redirect_policy())
         .build()
         .unwrap_or_else(|_| reqwest::Client::new())
 }

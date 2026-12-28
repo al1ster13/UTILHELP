@@ -28,7 +28,7 @@ pub fn scan_installed_programs() -> Vec<InstalledProgram> {
         scan_view(hkey, path, &mut found);
     }
     let mut programs: Vec<InstalledProgram> = found.into_values().collect();
-    programs.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    programs.sort_by_key(|a| a.name.to_ascii_lowercase());
     programs
 }
 
@@ -131,10 +131,7 @@ pub fn should_include_program(name: &str, system_component: bool, parent_key: &s
         return false;
     }
     let lower = name.to_ascii_lowercase();
-    if lower.starts_with("update for ") || lower.starts_with("security update") || lower.starts_with("hotfix for ") {
-        return false;
-    }
-    true
+    !(lower.starts_with("update for ") || lower.starts_with("security update") || lower.starts_with("hotfix for "))
 }
 
 /// Путь к папке установки: InstallLocation → DisplayIcon → UninstallString.
@@ -143,21 +140,18 @@ pub fn resolve_install_location(
     display_icon: Option<&str>,
     uninstall_string: Option<&str>,
 ) -> Option<String> {
-    if let Some(loc) = raw_location.map(clean_quoted) {
-        if !loc.is_empty() && Path::new(&loc).is_dir() {
+    if let Some(loc) = raw_location.map(clean_quoted)
+        && !loc.is_empty() && Path::new(&loc).is_dir() {
             return Some(loc);
         }
-    }
-    if let Some(icon) = display_icon {
-        if let Some(dir) = dir_from_command(icon) {
+    if let Some(icon) = display_icon
+        && let Some(dir) = dir_from_command(icon) {
             return Some(dir);
         }
-    }
-    if let Some(uninstall) = uninstall_string {
-        if let Some(dir) = dir_from_command(uninstall) {
+    if let Some(uninstall) = uninstall_string
+        && let Some(dir) = dir_from_command(uninstall) {
             return Some(dir);
         }
-    }
     None
 }
 
@@ -167,19 +161,43 @@ pub fn dir_from_command(command: &str) -> Option<String> {
     let path_part = if let Some(rest) = trimmed.strip_prefix('"') {
         rest.split('"').next().unwrap_or(rest)
     } else {
-        // Без кавычек берём первый токен; но путь может содержать пробелы (Program Files).
-        // Если после .exe есть аргументы — обрезаем по .exe/.ico/.dll/.bat/.cmd/.msi.
+        // Без кавычек: собираем позиции конца расширений с допустимым продолжением.
+        // Сначала ищем первый кандидат, который является реальным файлом на диске:
+        // для `C:\my.exe tools\setup.exe` папка `C:\my.exe` не является файлом, и путь
+        // не обрежется раньше времени.
         let lower = trimmed.to_ascii_lowercase();
-        let mut cut = trimmed.len();
+        let mut ends: Vec<usize> = Vec::new();
         for ext in [".exe", ".ico", ".dll", ".bat", ".cmd", ".msi"] {
-            if let Some(pos) = lower.find(ext) {
-                let end = pos + ext.len();
-                if end < cut {
-                    cut = end;
+            let mut offset = 0usize;
+            while let Some(found) = lower[offset..].find(ext) {
+                let end = offset + found + ext.len();
+                let next = trimmed[end..].chars().next();
+                if matches!(next, None | Some(' ') | Some('\t') | Some(',')) {
+                    ends.push(end);
                 }
+                offset = end;
             }
         }
-        trimmed[..cut].trim()
+        ends.sort_unstable();
+        ends.dedup();
+        let existing_file = ends
+            .iter()
+            .map(|&end| trimmed[..end].trim())
+            .find(|c| Path::new(c).is_file());
+        let slice = match existing_file {
+            Some(s) => s,
+            None => {
+                let dir_exists = ends
+                    .iter()
+                    .map(|&end| trimmed[..end].trim())
+                    .find(|c| Path::new(c).parent().is_some_and(Path::is_dir));
+                match dir_exists {
+                    Some(s) => s,
+                    None => &trimmed[..trimmed.find([' ', '\t']).unwrap_or(trimmed.len())],
+                }
+            }
+        };
+        slice.trim()
     };
     let cleaned = path_part.trim().trim_matches(',').trim_matches('"').trim();
     if cleaned.is_empty() {
@@ -239,6 +257,18 @@ mod tests {
         );
         assert!(resolve_install_location(Some("Z:\\no\\such\\dir"), None, None).is_none());
         let _ = std::fs::remove_dir_all(temp);
+    }
+
+    #[test]
+    fn unquoted_path_with_exe_folder_is_not_truncated() {
+        let root = std::env::temp_dir().join(format!("uh-my-exe-tools-{}", std::process::id()));
+        let nested = root.join("my.exe tools");
+        std::fs::create_dir_all(&nested).unwrap();
+        let setup = nested.join("setup.exe");
+        std::fs::write(&setup, b"x").unwrap();
+        let raw = format!("{} /S", setup.to_string_lossy());
+        assert_eq!(dir_from_command(&raw).as_deref(), Some(nested.to_string_lossy().as_ref()));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     /// Живой скан реестра: cargo test -p utilhelp-core programs_live -- --ignored --nocapture

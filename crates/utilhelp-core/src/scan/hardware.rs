@@ -60,11 +60,10 @@ fn read_os() -> OsInfo {
             .ok();
         let ubr = key.get_value::<u32, _>("UBR").ok();
         if let Some(cb) = current_build {
-            if let Ok(num) = cb.parse::<u32>() {
-                if num >= 22000 && name.contains("Windows 10") {
+            if let Ok(num) = cb.parse::<u32>()
+                && num >= 22000 && name.contains("Windows 10") {
                     name = name.replace("Windows 10", "Windows 11");
                 }
-            }
             build = Some(match ubr {
                 Some(u) => format!("{cb}.{u}"),
                 None => cb,

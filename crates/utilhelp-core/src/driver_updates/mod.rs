@@ -24,6 +24,8 @@ pub const STATE_INSTALLED: &str = "installed";
 pub const STATE_REBOOT_REQUIRED: &str = "reboot_required";
 pub const STATE_LAUNCHED: &str = "launched";
 pub const STATE_ERROR: &str = "error";
+pub const STATE_CANCELLED: &str = "cancelled";
+pub const STATE_MANUAL_REQUIRED: &str = "manual_required";
 
 /// Пункт списка обновлений драйверов (из отчёта скана или задания).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -332,12 +334,15 @@ pub fn class_group(raw: &str) -> &'static str {
     {
         return "ports";
     }
+    let has_ata_token = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|token| matches!(token, "ata" | "sata" | "ahci" | "ide"));
     if lower.contains("storage")
         || lower.contains("hdc")
         || lower.contains("disk")
         || lower.contains("scsi")
         || lower.contains("nvme")
-        || lower.contains("ata")
+        || has_ata_token
         || lower.contains("raid")
         || lower.contains("cdrom")
         || lower.contains("floppy")
@@ -367,49 +372,18 @@ pub fn class_group(raw: &str) -> &'static str {
     "other"
 }
 
-/// Слова, которые не считаются значимым токеном провайдера.
-const PROVIDER_STOPWORDS: &[&str] = &[
-    "inc",
-    "corp",
-    "corporation",
-    "ltd",
-    "limited",
-    "co",
-    "company",
-    "llc",
-    "technologies",
-    "technology",
-    "international",
-    "semiconductors",
-    "electronics",
-    "group",
-];
-
-/// Первый значимый токен провайдера в нижнем регистре (для грубого сопоставления).
-fn provider_token(provider: &str) -> Option<String> {
-    for part in provider.split_whitespace() {
-        let token: String = part
-            .trim_matches(|c: char| !c.is_alphanumeric())
-            .to_lowercase();
-        if token.is_empty() || PROVIDER_STOPWORDS.contains(&token.as_str()) {
-            continue;
-        }
-        return Some(token);
-    }
-    None
-}
-
 /// Класс WUA из сырого поля, если оно пригодно для показа.
 fn usable_raw_class(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
     }
-    let lower = trimmed.to_lowercase();
-    if lower == "otherhardware" || lower == "unknown" || lower == "other" {
+    // "Other hardware", "OtherHardware", "Other hardware  " — одно и то же пустое значение.
+    let compact = trimmed.split_whitespace().collect::<Vec<_>>().join("").to_lowercase();
+    if matches!(compact.as_str(), "otherhardware" | "other" | "unknown") {
         return None;
     }
-    Some(trimmed.to_string())
+    Some(trimmed.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
 fn effective_provider(raw: &RawWuaUpdate, parsed: &ParsedWuaTitle) -> Option<String> {
@@ -419,97 +393,85 @@ fn effective_provider(raw: &RawWuaUpdate, parsed: &ParsedWuaTitle) -> Option<Str
 fn effective_class(raw: &RawWuaUpdate, parsed: &ParsedWuaTitle) -> String {
     parsed
         .class
-        .clone()
+        .as_deref()
+        .and_then(usable_raw_class)
         .or_else(|| raw.driver_class.as_deref().and_then(usable_raw_class))
         .unwrap_or_else(|| "Other".to_string())
 }
 
-/// Классификация обновления WUA: `outdated` (с версией совпавшего драйвера или без)
-/// либо `missing`.
+/// Установленная версия не старше предлагаемой в WUA: ложное «обновление» показывать нельзя.
+fn is_not_newer_than_installed(wua_version: Option<&str>, installed_version: Option<&str>) -> bool {
+    match (wua_version, installed_version) {
+        (Some(wua), Some(inst)) => {
+            matches!(
+                crate::version::compare(wua, inst),
+                Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+            )
+        }
+        _ => false,
+    }
+}
+
+/// Классификация доступного обновления Windows Update: всегда `kind = "outdated"` (WUA ищет
+/// `IsInstalled=0`, то есть обновления существующих устройств, а не «отсутствующее железо»).
+/// `installed_version` заполняется ТОЛЬКО при достоверном совпадении (полный HWID или точное имя модели).
+/// Возвращает `None`, если точно сопоставленный установленный драйвер уже не старше версии из WUA.
 pub fn classify_wua_update(
     raw: &RawWuaUpdate,
     parsed: &ParsedWuaTitle,
     installed: &[InstalledDriver],
-) -> (String, Option<String>) {
-    // (0) Совпадение DriverModel с именем установленного драйвера.
-    if let Some(model) = non_empty(raw.model.as_deref()) {
-        let model_lower = model.to_lowercase();
-        if model_lower.chars().count() >= 3 {
-            for driver in installed {
-                let name_lower = driver.name.trim().to_lowercase();
-                if name_lower.is_empty() {
-                    continue;
-                }
-                if name_lower.contains(&model_lower) || model_lower.contains(&name_lower) {
-                    return (KIND_OUTDATED.to_string(), driver.version.clone());
-                }
-            }
-        }
-    }
-
-    // (1) Совпадение hardware_id с device_id установленного драйвера.
-    // Сначала сравниваем полный ID и части, разделённые `;` (несколько hardware ID):
-    // разбиение по `&` разрушает реальные ID вроде `usb\vid_0e8d&pid_2000`.
+) -> Option<(String, Option<String>)> {
+    // (1) Полное совпадение HWID: сравниваем строки целиком (список в WUA может быть через `;`),
+    // без разбиения по `&` (`usb\vid_0e8d&pid_2000` — единый идентификатор).
     if let Some(hardware_id) = raw.hardware_id.as_deref() {
-        let full_and_semicolon: Vec<&str> = hardware_id
+        let candidates: Vec<&str> = hardware_id
             .split(';')
             .map(str::trim)
             .filter(|part| !part.is_empty())
             .collect();
-        let split_amp: Vec<&str> = full_and_semicolon
-            .iter()
-            .flat_map(|part| part.split('&'))
-            .map(str::trim)
-            .filter(|part| !part.is_empty())
-            .collect();
-        for candidate in full_and_semicolon.iter().chain(split_amp.iter()) {
+        for candidate in &candidates {
             for driver in installed {
-                if let Some(device_id) = driver.device_id.as_deref() {
-                    if device_id.trim().eq_ignore_ascii_case(candidate) {
-                        return (KIND_OUTDATED.to_string(), driver.version.clone());
-                    }
-                }
-            }
-        }
-    }
-
-    let provider = effective_provider(raw, parsed);
-    let class = effective_class(raw, parsed);
-    let group = class_group(&class);
-
-    // (2) Токен провайдера + совпадающая группа класса.
-    if group != "other" {
-        if let Some(token) = provider.as_deref().and_then(provider_token) {
-            for driver in installed {
-                if class_group(&driver.class) != group {
+                let Some(device_id) = driver.device_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
                     continue;
+                };
+                if device_id.eq_ignore_ascii_case(candidate) {
+                    if is_not_newer_than_installed(parsed.version.as_deref(), driver.version.as_deref()) {
+                        return None;
+                    }
+                    return Some((KIND_OUTDATED.to_string(), driver.version.clone()));
                 }
-                let name_lower = driver.name.to_lowercase();
-                let driver_provider = driver
-                    .provider
-                    .as_deref()
-                    .unwrap_or("")
-                    .to_lowercase();
-                if name_lower.contains(&token) || driver_provider.contains(&token) {
-                    return (KIND_OUTDATED.to_string(), driver.version.clone());
+            }
+        }
+        // Дополнительно проверяем всю строку целиком на случай, если device_id хранит несколько ID через ';'.
+        let whole = hardware_id.trim();
+        for driver in installed {
+            let Some(device_id) = driver.device_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            if device_id.eq_ignore_ascii_case(whole) {
+                if is_not_newer_than_installed(parsed.version.as_deref(), driver.version.as_deref()) {
+                    return None;
                 }
+                return Some((KIND_OUTDATED.to_string(), driver.version.clone()));
             }
         }
     }
 
-    // (3) Провайдер пустой или Microsoft: достаточно совпадения группы класса.
-    if group != "other" {
-        let is_microsoft = provider
-            .as_deref()
-            .map(|p| provider_token(p).as_deref() == Some("microsoft"))
-            .unwrap_or(true);
-        if is_microsoft && installed.iter().any(|d| class_group(&d.class) == group) {
-            return (KIND_OUTDATED.to_string(), None);
+    // (2) Точное совпадение DriverModel с именем установленного драйвера (не подстрока!).
+    if let Some(model) = non_empty(raw.model.as_deref()) {
+        for driver in installed {
+            let name = driver.name.trim();
+            if !name.is_empty() && model.eq_ignore_ascii_case(name) {
+                if is_not_newer_than_installed(parsed.version.as_deref(), driver.version.as_deref()) {
+                    return None;
+                }
+                return Some((KIND_OUTDATED.to_string(), driver.version.clone()));
+            }
         }
     }
 
-    // (4) Иначе — драйвер отсутствует.
-    (KIND_MISSING.to_string(), None)
+    // Точного устройства не нашли: версию «первого драйвера той же группы» не выдумываем.
+    Some((KIND_OUTDATED.to_string(), None))
 }
 
 /// Нормализация сырого обновления WUA в пункт отчёта.
@@ -527,7 +489,7 @@ pub fn normalize_wua_update(
         return None;
     }
     let parsed = parse_wua_title(title);
-    let (kind, installed_version) = classify_wua_update(raw, &parsed, installed);
+    let (kind, installed_version) = classify_wua_update(raw, &parsed, installed)?;
     let name = non_empty(raw.model.as_deref()).unwrap_or_else(|| title.to_string());
     let provider = effective_provider(raw, &parsed);
     let class = effective_class(raw, &parsed);
@@ -571,6 +533,16 @@ pub fn manual_download_url(item: &CatalogItem) -> Option<String> {
 
 pub fn is_manual_download_item(item: &CatalogItem) -> bool {
     manual_download_url(item).is_some()
+}
+
+/// Запись каталога с ручной загрузкой по `source_id`/`id` пункта (для фильтрации старого кэша).
+pub fn is_manual_download_source_id(source_id: &str, item_id: &str) -> bool {
+    matches!(source_id.trim(), "amd-adrenalin" | "amd-ryzen-master")
+        || matches!(item_id.trim(), "catalog:amd-adrenalin" | "catalog:amd-ryzen-master")
+}
+
+pub fn is_manual_report_item(item: &DriverUpdateItem) -> bool {
+    is_manual_download_source_id(&item.source_id, &item.id)
 }
 
 /// Пункт отчёта из обновления существующего каталога UTILHELP.
@@ -630,6 +602,12 @@ pub fn select_items_for_job(
             .iter()
             .find(|candidate| candidate.id == *id)
             .ok_or_else(|| format!("Неизвестный идентификатор обновления: {id}"))?;
+        if is_manual_report_item(item) {
+            return Err(format!(
+                "«{}» нельзя скачать автоматически — откройте официальную страницу вендора",
+                item.name
+            ));
+        }
         if item.source == SOURCE_WINDOWS_UPDATE && !is_valid_wua_guid(item.source_id.trim()) {
             return Err(format!(
                 "Некорректный идентификатор обновления Windows Update: {id}"
@@ -662,8 +640,24 @@ pub fn apply_helper_state(job: &mut DriverUpdateJob, state: &HelperStateFile) {
 pub fn is_terminal_state(state: &str) -> bool {
     matches!(
         state,
-        STATE_INSTALLED | STATE_REBOOT_REQUIRED | STATE_LAUNCHED | STATE_ERROR
+        STATE_INSTALLED
+            | STATE_REBOOT_REQUIRED
+            | STATE_LAUNCHED
+            | STATE_ERROR
+            | STATE_CANCELLED
+            | STATE_MANUAL_REQUIRED
     )
+}
+
+/// Пометить отменёнными все незавершённые пункты задания.
+pub fn cancel_incomplete_items(job: &mut DriverUpdateJob) {
+    for item in job.items.iter_mut() {
+        if !is_terminal_state(&item.state) {
+            item.state = STATE_CANCELLED.to_string();
+            item.progress = 100;
+            item.error = None;
+        }
+    }
 }
 
 /// Пометить ошибкой все незавершённые пункты задания (например, отмена UAC или сбой helper).
@@ -846,7 +840,7 @@ mod tests {
     }
 
     #[test]
-    fn classify_mediatek_ports_is_missing() {
+    fn classify_wua_unknown_device_is_outdated_without_invented_version() {
         let installed = vec![
             driver(
                 "Android ADB Interface",
@@ -868,13 +862,14 @@ mod tests {
         r.model = Some("MediaTek PreLoader USB VCOM (Android)".to_string());
         r.hardware_id = Some("usb\\vid_0e8d&pid_2000".to_string());
         let parsed = parse_wua_title(&r.title);
-        let (kind, installed_version) = classify_wua_update(&r, &parsed, &installed);
-        assert_eq!(kind, KIND_MISSING);
+        // HWID отличается (PID_2000 против PID_201C), версии не подставляются от чужого драйвера.
+        let (kind, installed_version) = classify_wua_update(&r, &parsed, &installed).unwrap();
+        assert_eq!(kind, KIND_OUTDATED);
         assert_eq!(installed_version, None);
     }
 
     #[test]
-    fn classify_microsoft_audio_falls_back_to_group() {
+    fn classify_microsoft_audio_does_not_borrow_realtek_version() {
         let installed = vec![driver(
             "Realtek(R) Audio",
             Some("6.0.9600.1"),
@@ -889,20 +884,13 @@ mod tests {
         r.provider = Some("Microsoft Corporation".to_string());
         r.model = Some("Voice Clarity".to_string());
         let parsed = parse_wua_title(&r.title);
-        let (kind, installed_version) = classify_wua_update(&r, &parsed, &installed);
+        let (kind, installed_version) = classify_wua_update(&r, &parsed, &installed).unwrap();
         assert_eq!(kind, KIND_OUTDATED);
         assert_eq!(installed_version, None);
     }
 
     #[test]
-    fn classify_voice_clarity_matches_installed_model_with_version() {
-        let installed = vec![driver(
-            "Voice Clarity",
-            Some("1.0.4.10000"),
-            Some("Microsoft Corporation"),
-            "SoftwareComponent",
-            None,
-        )];
+    fn classify_voice_clarity_matches_exact_model_or_skips_older_update() {
         let mut r = raw(
             &guid(2),
             "Microsoft Corporation AudioProcessingObject Driver Update (1.0.4.55794)",
@@ -910,13 +898,31 @@ mod tests {
         r.provider = Some("Microsoft Corporation".to_string());
         r.model = Some("Voice Clarity".to_string());
         let parsed = parse_wua_title(&r.title);
-        let (kind, installed_version) = classify_wua_update(&r, &parsed, &installed);
+
+        let older_installed = vec![driver(
+            "Voice Clarity",
+            Some("1.0.4.10000"),
+            Some("Microsoft Corporation"),
+            "SoftwareComponent",
+            None,
+        )];
+        let (kind, installed_version) = classify_wua_update(&r, &parsed, &older_installed).unwrap();
         assert_eq!(kind, KIND_OUTDATED);
         assert_eq!(installed_version.as_deref(), Some("1.0.4.10000"));
+
+        // Установленная версия уже новее версии WUA — ложное «обновление» скрывается.
+        let newer_installed = vec![driver(
+            "Voice Clarity",
+            Some("1.0.5.0"),
+            Some("Microsoft Corporation"),
+            "SoftwareComponent",
+            None,
+        )];
+        assert!(classify_wua_update(&r, &parsed, &newer_installed).is_none());
     }
 
     #[test]
-    fn classify_realtek_network_matches_provider_and_class() {
+    fn classify_realtek_network_does_not_guess_by_provider() {
         let installed = vec![driver(
             "Realtek PCIe GbE Family Controller",
             Some("10.10.0.1"),
@@ -927,14 +933,13 @@ mod tests {
         let mut r = raw(&guid(3), "Realtek - Network - 10.10.1.2");
         r.provider = Some("Realtek Semiconductor Corp.".to_string());
         let parsed = parse_wua_title(&r.title);
-        let (kind, installed_version) = classify_wua_update(&r, &parsed, &installed);
+        let (kind, installed_version) = classify_wua_update(&r, &parsed, &installed).unwrap();
         assert_eq!(kind, KIND_OUTDATED);
-        assert_eq!(installed_version.as_deref(), Some("10.10.0.1"));
+        assert_eq!(installed_version, None);
     }
 
     #[test]
-    fn classify_matches_hardware_id() {
-        // Провайдер и группа класса заведомо не совпадают: тест проверяет именно шаг (1).
+    fn classify_matches_full_hardware_id_only() {
         let installed = vec![driver(
             "USB-устройство ввода",
             Some("5.1.0.0"),
@@ -946,9 +951,28 @@ mod tests {
         r.provider = Some("Contoso".to_string());
         r.hardware_id = Some("USB\\VID_9999;USB\\VID_1234&PID_5678".to_string());
         let parsed = parse_wua_title(&r.title);
-        let (kind, installed_version) = classify_wua_update(&r, &parsed, &installed);
+        let (kind, installed_version) = classify_wua_update(&r, &parsed, &installed).unwrap();
         assert_eq!(kind, KIND_OUTDATED);
         assert_eq!(installed_version.as_deref(), Some("5.1.0.0"));
+
+        // Без разбиения по `&`: строка `VID_1234` отдельно не должна давать ложный матч.
+        r.hardware_id = Some("USB\\VID_1234".to_string());
+        let (_, guessed) = classify_wua_update(&r, &parsed, &installed).unwrap();
+        assert_eq!(guessed, None);
+    }
+
+    #[test]
+    fn class_group_and_class_filter_edge_cases() {
+        assert_eq!(class_group("CFSMetadataServer"), "other");
+        assert_eq!(class_group("SATA AHCI Controller"), "storage");
+        assert_eq!(class_group("ATA"), "storage");
+        assert_eq!(usable_raw_class("Other hardware").as_deref(), None);
+        assert_eq!(usable_raw_class("OtherHardware"), None);
+        assert_eq!(usable_raw_class("Other  Hardware"), None);
+        let mut r = raw(&guid(40), "Contoso - Other hardware - 1.2.3.4");
+        r.driver_class = Some("OtherHardware".to_string());
+        let parsed = parse_wua_title(&r.title);
+        assert_eq!(effective_class(&r, &parsed), "Other");
     }
 
     #[test]
@@ -1116,7 +1140,7 @@ mod tests {
         assert_eq!(item.installed_version, None);
         assert_eq!(item.date.as_deref(), Some("2026-01-02"));
         assert_eq!(item.size_bytes, Some(131820));
-        assert_eq!(item.kind, KIND_MISSING);
+        assert_eq!(item.kind, KIND_OUTDATED);
         assert_eq!(item.description.as_deref(), Some("Описание"));
         assert!(item.requires_reboot);
         assert_eq!(item.state, "available");
@@ -1194,7 +1218,7 @@ mod tests {
 
     #[test]
     fn terminal_states() {
-        for s in ["installed", "reboot_required", "launched", "error"] {
+        for s in ["installed", "reboot_required", "launched", "error", "cancelled", "manual_required"] {
             assert!(is_terminal_state(s), "{s}");
         }
         for s in ["available", "queued", "downloading", "downloaded", "installing", ""] {

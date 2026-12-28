@@ -111,10 +111,19 @@ impl Catalog {
         if file.generated_at.is_some() {
             self.generated_at = file.generated_at;
         }
+        let hidden_ids: std::collections::HashSet<String> = file
+            .items
+            .iter()
+            .filter(|item| item.hidden)
+            .map(|item| item.id.clone())
+            .collect();
+        if !hidden_ids.is_empty() {
+            self.items.retain(|existing| !hidden_ids.contains(&existing.id));
+        }
+        // Перестраиваем индекс один раз после удалений: дальше обновления O(1).
+        self.rebuild_index();
         for item in file.items {
             if item.hidden {
-                self.items.retain(|existing| existing.id != item.id);
-                self.rebuild_index();
                 continue;
             }
             if let Some(&idx) = self.index.get(&item.id) {
