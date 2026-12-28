@@ -85,7 +85,7 @@ UTILHELP is made for everyday Windows users who want a fast, simple way to keep 
 ### Good to know
 
 - **Where do files go?** To the `UHDOWNLOAD` folder (usually `C:\Users\<name>\Downloads\UHDOWNLOAD`) and to the "Library" section inside the app.
-- **Do I need to open the installer myself?** No: UTILHELP downloads and launches it. If the installation was interrupted, you can retry from "Library".
+- **Do I need to open the installer myself?** For programs — usually no: UTILHELP downloads and launches the installer. For driver batch items without a verified SHA-256 or non-installer files, UTILHELP saves the file and asks you to run it manually from "Library".
 - **Why does UAC show up sometimes?** Windows does not allow installing programs and drivers without administrator rights. This is normal.
 - **Do I need an internet connection?** Yes, for finding updates and downloading files. Offline, the app shows its built-in catalog and cached data.
 
@@ -101,7 +101,7 @@ UTILHELP is made for everyday Windows users who want a fast, simple way to keep 
 | **Library** | All downloaded files in `UHDOWNLOAD`: run installers, extract archives, reveal in rustyfiles, delete. |
 | **Interface** | Frameless window with Mica, Mica Alt and Glass backdrops, a color theme catalog, live RU/EN switching, and a greeting based on the Windows user name. |
 | **Integrations** | rustyfiles, HyperDownload (aria2 JSON-RPC), rarchive, and registration as an external tool. |
-| **Tray and autostart** | Runs in the system tray, with a context menu (open, check now, autostart, quit) and an option to start with Windows. |
+| **Tray and autostart** | Left-click on the tray icon shows the main window, right-click opens a custom tray panel (open, check updates, driver center, autostart toggle, quit). Closing hides the window to the tray by default (configurable). |
 | **Background and notifications** | Background update checks every 2 hours, native Windows toasts that open the matching item and trigger self-update. |
 
 ## How it works inside
@@ -126,7 +126,7 @@ flowchart LR
 
 1. **Scanning.** UTILHELP reads the Windows registry and uses WinAPI to collect installed programs, drivers, CPU, GPU, RAM, OS, and disks. Auto-scan runs at startup and periodically while the app is running.
 2. **Finding updates.** For each catalog entry, Auto-Discovery resolves the latest version and download link from GitHub Releases, WinGet manifests, Scoop manifests, JSON APIs, vendor HTML pages, HTTP-latest, or static fallbacks.
-3. **Downloading.** Installers are saved to `UHDOWNLOAD` with pause and resume support via `Range`. When SHA-256 is present, a mismatch cancels installation.
+3. **Downloading.** Installers are saved to `UHDOWNLOAD` with pause and resume support via `Range`. When SHA-256 is present, it is verified and a mismatch cancels installation. Automatic self-update requires a GitHub release `digest` (SHA-256) and HTTPS.
 4. **Installation and library.** Downloaded files are available in the library: launch installers (UAC via ShellExecute, MSI via `msiexec`), extract ZIP/7z/RAR archives with the built-in `rarchive`, reveal in rustyfiles, and delete.
 5. **News and updates.** The app follows news and catalog updates, checks its own updates via GitHub Releases, and installs them with a restart.
 
@@ -136,6 +136,7 @@ flowchart LR
 
 - A built-in catalog of programs, drivers, and system components organized by category.
 - Update sources: GitHub Releases, WinGet, Scoop, JSON API, vendor HTML pages, HTTP-latest, and static links.
+- System tray panel: custom lightweight popup window with quick actions, keyboard navigation and live theme sync.
 - The catalog and news periodically refresh from the UTILHELP server; when offline, cached and built-in data are used. The source address can be changed or cleared in Settings.
 - You can extend the local catalog with `catalog.local.json`: an entry with the same `id` replaces the built-in one, and `hidden: true` hides it.
 
@@ -143,10 +144,9 @@ flowchart LR
 
 The **"Drivers" → "Driver updates"** tab:
 
-- scans installed drivers and classifies them as missing or outdated;
-- uses Windows Update Agent and UTILHELP catalog updates;
-- supports checkboxes and bulk "Select all / Clear selection" actions;
-- installs selected updates in a batch with per-item progress;
+- checks drivers through Windows Update Agent and the UTILHELP catalog (Windows Update items are offered as driver updates, catalog items are marked missing or outdated when installed drivers match);
+- supports checkboxes and bulk "Select all / Clear selection" actions, plus stopping an active batch between items;
+- installs selected updates sequentially and waits for installer exit codes: auto-run in a batch is restricted to `.exe`/`.msi` installers with a verified SHA-256 (other downloads are saved to the library as "downloaded — run manually");
 - Windows Update driver installation runs through a built-in PowerShell helper with a UAC prompt;
 - for AMD Adrenalin and Ryzen Master, opens the official AMD download page.
 
@@ -191,7 +191,7 @@ Prebuilt packages are published in [Releases](https://github.com/al1ster13/UTILH
 git clone https://github.com/al1ster13/UTILHELP.git
 cd UTILHELP
 
-npm install
+npm ci
 npm test
 cargo test --workspace
 
@@ -260,13 +260,13 @@ UTILHELP/
 │  ├─ scan/                       registry, drivers, hardware
 │  ├─ driver_updates/             driver scanning and installation, WUA helper
 │  ├─ integrations/               rustyfiles, HyperDownload, rarchive, registration
-│  ├─ service.rs                  AppService — core facade
+│  ├─ service/                    AppService — core facade (mod.rs, drivers.rs, library.rs)
 │  ├─ downloads.rs                download manager
 │  ├─ library.rs                  library and downloads.json
 │  ├─ news.rs, updates.rs         news and updates
 │  └─ catalog.rs, settings.rs, paths.rs, model.rs, events.rs, util.rs, version.rs
-├─ src-tauri/src/                 Tauri commands, CLI, Mica, events, auto-scan
-├─ src/                           React UI and theme catalog (src/lib/themes.ts)
+├─ src-tauri/src/                 Tauri commands, tray, tray panel window, CLI, backdrop, background tasks
+├─ src/                           React UI, domain hooks (src/hooks/), settings sections, theme catalog
 ├─ assets/                        app icon and README images
 ├─ integration/                   Quick Command and add-on entry template
 └─ scripts/                       icon generation
@@ -285,7 +285,7 @@ UTILHELP/
 ## Testing
 
 ```powershell
-# Frontend: 76 tests
+# Frontend: 150 tests
 npm test
 
 # Rust core and Tauri shell

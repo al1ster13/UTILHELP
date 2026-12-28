@@ -21,8 +21,8 @@ Requirements:
 Install dependencies and run the app:
 
 ```powershell
-npm install
-npm run tauri dev
+npm ci
+npx tauri dev
 ```
 
 Build the release installer:

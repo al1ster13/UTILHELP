@@ -575,7 +575,7 @@ mod tests {
 
     #[test]
     fn nsis_update_command_runs_setup_with_update_passive_restart_args() {
-        let setup = Path::new(r"C:\Users\Vanya\Downloads\UHDOWNLOAD\UTILHELP_2.2.0_x64-setup.exe");
+        let setup = Path::new(r"C:\Users\Example\Downloads\UHDOWNLOAD\UTILHELP_2.2.0_x64-setup.exe");
         let cmd = build_update_command(setup);
         assert_eq!(cmd.get_program(), setup.as_os_str());
         assert_eq!(command_args(&cmd), vec!["/UPDATE", "/P", "/R"]);
