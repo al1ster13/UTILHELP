@@ -565,9 +565,49 @@ html[data-theme='light'] .titlebar { background: linear-gradient(180deg, rgba(25
 .select:hover { border-color: var(--text-2); color: var(--text); }
 .select:focus { border-color: var(--accent); }
 .select option { background: var(--panel); color: var(--text); }
-.filter-panel { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+/* Панель фильтров каталога: статусы отдельно, категории и теги — подписанными группами. */
+.filter-section { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px 14px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 12px; }
+.status-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding-bottom: 11px; border-bottom: 1px solid var(--border); }
+.status-chips { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+.status-chip:hover { background: var(--card-hover); color: var(--text); }
+.status-chip.active { background: var(--accent-soft); border-color: var(--accent-border); color: var(--text); }
+.status-chip.active .chip-count { background: var(--accent); color: var(--accent-text); }
+.status-chip svg { color: var(--text-3); flex: 0 0 auto; }
+.status-chip.active svg { color: var(--accent); }
+.status-chip.status-chip-update:not(.active) svg { color: var(--warning); }
+.status-chip.status-chip-update:not(.active) .chip-count { background: var(--warning-soft); color: var(--warning); }
+.status-chip.status-chip-update.active { border-color: var(--warning); background: var(--warning-soft); }
+.status-chip.status-chip-update.active svg { color: var(--warning); }
+.status-chip.status-chip-update.active .chip-count { background: var(--warning); color: #111113; }
+.favorites-chip.active svg { color: var(--warning); fill: var(--warning); }
+.filter-group { display: flex; flex-direction: column; gap: 8px; }
+.filter-group-tags { padding-top: 10px; border-top: 1px dashed var(--border); }
+.filter-group-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.filter-group-title { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-3); }
+.filter-group-clear { font-size: 12px; font-weight: 600; color: var(--text-2); padding: 2px 6px; border-radius: 6px; }
+.filter-group-clear:hover { color: var(--text); background: var(--card-2); }
+.chips.filter-chips { margin-bottom: 0; }
+.filter-chips .chip:not(.tag-filter-chip) { height: 32px; border-radius: 10px; font-weight: 600; }
+.category-toggle-chip { border-style: dashed; color: var(--text-2); }
 .tag-chips { margin-bottom: 0; }
-.tag-filter-chip { height: 28px; }
+.tag-filter-chip { height: 26px; font-size: 12px; padding: 0 9px; background: transparent; border-style: solid; border-color: var(--border); }
+.tag-mode-switch { padding: 2px; border-radius: 10px; }
+.tag-mode-switch button { min-height: 22px; padding: 2px 8px; font-size: 12px; }
 .tag-toggle-chip { border-style: dashed; color: var(--text-2); }
 .tag-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: 0 0 7px; }
 .filter-summary { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; min-height: 30px; }
@@ -940,6 +980,8 @@ html[data-reduce-motion='true'] *, html[data-reduce-motion='true'] *::before, ht
   .hero-actions .btn { white-space: normal; height: auto; min-height: 36px; padding-top: 8px; padding-bottom: 8px; text-align: left; }
   .toolbar-right { margin-left: 0; width: 100%; }
   .search-box { max-width: none; min-width: 0; }
+  .status-bar, .status-chips { width: 100%; }
+  .status-chip { flex: 1 1 auto; justify-content: center; }
   .list-row { grid-template-columns: 1fr; gap: 8px; }
   .list-actions { justify-content: flex-start; }
   .lib-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }

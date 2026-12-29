@@ -1,5 +1,5 @@
 import { memo, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronUp, Heart, LayoutGrid, List, Loader2, Package, RefreshCw, ScanSearch, Search, TriangleAlert, X } from 'lucide-react';
+import { ArrowUpCircle, CheckCircle2, ChevronDown, ChevronUp, CircleDashed, FolderOpen, Heart, LayoutGrid, List, Loader2, Package, RefreshCw, ScanSearch, Search, Tag, TriangleAlert, X } from 'lucide-react';
 import { humanizeError } from '../lib/errors';
 import { t } from '../lib/i18n';
 import {
@@ -45,10 +45,10 @@ function emptyFilters(): CatalogFilterState {
 }
 
 function statusLabelKey(status: CatalogFilterState['status']): string {
-  if (status === 'installed') return 'catalog.status.installed';
-  if (status === 'update') return 'catalog.status.update';
+  if (status === 'installed') return 'catalog.filter.installed';
+  if (status === 'update') return 'catalog.status.updates';
   if (status === 'not_installed') return 'catalog.status.notInstalled';
-  return 'catalog.status.all';
+  return 'catalog.filter.all';
 }
 
 function isDefaultFilters(filters: CatalogFilterState): boolean {
@@ -72,7 +72,9 @@ export const CatalogPage = memo(function CatalogPage({ kind, items, lang, view, 
   });
   const deferredQuery = useDeferredValue(filters.query);
   const [showAllTags, setShowAllTags] = useState(false);
+  const [showAllCategories, setShowAllCategories] = useState(false);
   const TAG_LIMIT = 12;
+  const CATEGORY_LIMIT = 10;
   const busy = refreshing || progress.running;
   const catalogError = catalogMeta?.error ? humanizeError(lang, catalogMeta.error) : null;
 
@@ -193,6 +195,24 @@ export const CatalogPage = memo(function CatalogPage({ kind, items, lang, view, 
   }
 
   const favoritesCount = items.filter((i) => i.favorite).length;
+  const statusCounts = useMemo(() => ({
+    all: items.length,
+    update: items.filter((i) => i.update_available).length,
+    installed: items.filter((i) => i.installed.installed).length,
+    not_installed: items.filter((i) => !i.installed.installed).length,
+  }), [items]);
+  const statusOptions: { value: CatalogFilterState['status']; label: string; count: number; icon: ReactNode; extraClass?: string }[] = [
+    { value: 'all', label: t(lang, 'catalog.filter.all'), count: statusCounts.all, icon: <Package size={14} aria-hidden="true" /> },
+    {
+      value: 'update',
+      label: t(lang, 'catalog.status.updates'),
+      count: statusCounts.update,
+      icon: <ArrowUpCircle size={14} aria-hidden="true" />,
+      extraClass: 'status-chip-update',
+    },
+    { value: 'installed', label: t(lang, 'catalog.filter.installed'), count: statusCounts.installed, icon: <CheckCircle2 size={14} aria-hidden="true" /> },
+    { value: 'not_installed', label: t(lang, 'catalog.status.notInstalled'), count: statusCounts.not_installed, icon: <CircleDashed size={14} aria-hidden="true" /> },
+  ];
   const title = isPrograms ? t(lang, 'nav.programs') : t(lang, 'nav.drivers');
   const subtitle = isPrograms
     ? t(lang, 'catalog.programsSubtitle', { count: items.length })
@@ -285,26 +305,6 @@ export const CatalogPage = memo(function CatalogPage({ kind, items, lang, view, 
               )}
             </div>
             <div className="toolbar-right">
-              <button
-                type="button"
-                className={`chip ${filters.favoritesOnly ? 'active' : ''}`}
-                onClick={() => update({ favoritesOnly: !filters.favoritesOnly })}
-                aria-pressed={filters.favoritesOnly}
-              >
-                <Heart size={12} />{t(lang, 'catalog.favorites')}<span className="chip-count">{favoritesCount}</span>
-              </button>
-              <select
-                className="select"
-                value={filters.status}
-                onChange={(e) => update({ status: e.target.value as CatalogFilterState['status'] })}
-                aria-label={t(lang, 'catalog.status')}
-                title={t(lang, 'catalog.status')}
-              >
-                <option value="all">{t(lang, 'catalog.status.all')}</option>
-                <option value="installed">{t(lang, 'catalog.status.installed')}</option>
-                <option value="update">{t(lang, 'catalog.status.update')}</option>
-                <option value="not_installed">{t(lang, 'catalog.status.notInstalled')}</option>
-              </select>
               <select
                 className="select"
                 value={filters.sort}
@@ -327,75 +327,156 @@ export const CatalogPage = memo(function CatalogPage({ kind, items, lang, view, 
             </div>
           </div>
 
-          <div className="chips" role="group" aria-label={t(lang, 'catalog.category')}>
-            <button
-              type="button"
-              className={`chip ${filters.categories.length === 0 ? 'active' : ''}`}
-              onClick={() => update({ categories: [] })}
-              aria-pressed={filters.categories.length === 0}
-            >
-              {t(lang, 'common.all')}<span className="chip-count">{items.length}</span>
-            </button>
-            {categoryChips.map((cat) => (
-              <button
-                type="button"
-                key={cat.id}
-                className={`chip ${filters.categories.includes(cat.id) ? 'active' : ''}`}
-                onClick={() => toggleCategory(cat.id)}
-                aria-pressed={filters.categories.includes(cat.id)}
-              >
-                {cat.name}<span className="chip-count">{cat.count}</span>
-              </button>
-            ))}
-          </div>
-
-          {tagChips.length > 0 && (
-            <div className="filter-panel">
-              <div className="chips tag-chips" role="group" aria-label={t(lang, 'catalog.tags')}>
-                {(showAllTags || tagChips.length <= TAG_LIMIT
-                  ? tagChips
-                  : tagChips.filter((tag, index) => index < TAG_LIMIT || filters.tags.includes(tag.id))
-                ).map((tag) => {
-                  const active = filters.tags.includes(tag.id);
-                  const style = tag.color
-                    ? { borderColor: tag.color, color: active ? 'var(--text)' : tag.color, background: active ? `${tag.color}2e` : undefined }
-                    : undefined;
+          <section className="filter-section" aria-label={t(lang, 'catalog.status')}>
+            <div className="status-bar">
+              <div className="status-chips" role="group" aria-label={t(lang, 'catalog.status')}>
+                {statusOptions.map((option) => {
+                  const active = filters.status === option.value;
                   return (
                     <button
                       type="button"
-                      key={tag.id}
-                      className={`chip tag-filter-chip ${active ? 'active' : ''}`}
-                      style={style}
-                      onClick={() => toggleTag(tag.id)}
+                      key={option.value}
+                      className={`status-chip ${option.extraClass ?? ''} ${active ? 'active' : ''}`}
+                      onClick={() => update({ status: option.value })}
                       aria-pressed={active}
                     >
-                      <span className="tag-dot" style={tag.color ? { background: tag.color } : undefined} aria-hidden="true" />
-                      {tag.name}<span className="chip-count">{tag.count}</span>
+                      {option.icon}
+                      <span>{option.label}</span>
+                      <span className="chip-count">{option.count}</span>
                     </button>
                   );
                 })}
-                {tagChips.length > TAG_LIMIT && (
-                  <button
-                    type="button"
-                    className="chip tag-filter-chip tag-toggle-chip"
-                    onClick={() => setShowAllTags((value) => !value)}
-                    aria-expanded={showAllTags}
-                  >
-                    {showAllTags ? <ChevronUp size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
-                    {showAllTags ? t(lang, 'catalog.tags.hide') : t(lang, 'catalog.tags.showAll', { count: tagChips.length })}
+              </div>
+              <button
+                type="button"
+                className={`status-chip favorites-chip ${filters.favoritesOnly ? 'active' : ''}`}
+                onClick={() => update({ favoritesOnly: !filters.favoritesOnly })}
+                aria-pressed={filters.favoritesOnly}
+              >
+                <Heart size={14} aria-hidden="true" />
+                <span>{t(lang, 'catalog.favorites')}</span>
+                <span className="chip-count">{favoritesCount}</span>
+              </button>
+            </div>
+
+            <div className="filter-group">
+              <div className="filter-group-head">
+                <h2 className="filter-group-title">
+                  <FolderOpen size={14} aria-hidden="true" />
+                  {t(lang, 'catalog.category')}
+                </h2>
+                {filters.categories.length > 0 && (
+                  <button type="button" className="filter-group-clear" onClick={() => update({ categories: [] })}>
+                    {t(lang, 'common.reset')} ({filters.categories.length})
                   </button>
                 )}
               </div>
-              <div className="segmented" role="group" aria-label={t(lang, 'catalog.tags.mode')}>
-                <button type="button" className={filters.tagMode === 'any' ? 'active' : ''} onClick={() => update({ tagMode: 'any' })} aria-pressed={filters.tagMode === 'any'}>
-                  {t(lang, 'catalog.tags.any')}
+              <div className="chips filter-chips" role="group" aria-label={t(lang, 'catalog.category')}>
+                <button
+                  type="button"
+                  className={`chip ${filters.categories.length === 0 ? 'active' : ''}`}
+                  onClick={() => update({ categories: [] })}
+                  aria-pressed={filters.categories.length === 0}
+                >
+                  {t(lang, 'common.all')}<span className="chip-count">{items.length}</span>
                 </button>
-                <button type="button" className={filters.tagMode === 'all' ? 'active' : ''} onClick={() => update({ tagMode: 'all' })} aria-pressed={filters.tagMode === 'all'}>
-                  {t(lang, 'catalog.tags.matchAll')}
-                </button>
+                {(showAllCategories || categoryChips.length <= CATEGORY_LIMIT
+                  ? categoryChips
+                  : categoryChips.filter((cat, index) => index < CATEGORY_LIMIT || filters.categories.includes(cat.id))
+                ).map((cat) => (
+                  <button
+                    type="button"
+                    key={cat.id}
+                    className={`chip ${filters.categories.includes(cat.id) ? 'active' : ''}`}
+                    onClick={() => toggleCategory(cat.id)}
+                    aria-pressed={filters.categories.includes(cat.id)}
+                  >
+                    {cat.name}<span className="chip-count">{cat.count}</span>
+                  </button>
+                ))}
+                {categoryChips.length > CATEGORY_LIMIT && (
+                  <button
+                    type="button"
+                    className="chip category-toggle-chip"
+                    onClick={() => setShowAllCategories((value) => !value)}
+                    aria-expanded={showAllCategories}
+                  >
+                    {showAllCategories ? <ChevronUp size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
+                    {showAllCategories
+                      ? t(lang, 'catalog.collapse')
+                      : t(lang, 'catalog.showAllCount', { count: categoryChips.length })}
+                  </button>
+                )}
               </div>
             </div>
-          )}
+
+            {tagChips.length > 0 && (
+              <div className="filter-group filter-group-tags">
+                <div className="filter-group-head">
+                  <h2 className="filter-group-title">
+                    <Tag size={14} aria-hidden="true" />
+                    {t(lang, 'catalog.tags')}
+                  </h2>
+                  <div className="segmented tag-mode-switch" role="group" aria-label={t(lang, 'catalog.tags.mode')}>
+                    <button
+                      type="button"
+                      className={filters.tagMode === 'any' ? 'active' : ''}
+                      onClick={() => update({ tagMode: 'any' })}
+                      aria-pressed={filters.tagMode === 'any'}
+                      title={t(lang, 'catalog.tags.any')}
+                    >
+                      {t(lang, 'catalog.tags.anyTag')}
+                    </button>
+                    <button
+                      type="button"
+                      className={filters.tagMode === 'all' ? 'active' : ''}
+                      onClick={() => update({ tagMode: 'all' })}
+                      aria-pressed={filters.tagMode === 'all'}
+                      title={t(lang, 'catalog.tags.matchAll')}
+                    >
+                      {t(lang, 'catalog.tags.all')}
+                    </button>
+                  </div>
+                </div>
+                <div className="chips filter-chips tag-chips" role="group" aria-label={t(lang, 'catalog.tags')}>
+                  {(showAllTags || tagChips.length <= TAG_LIMIT
+                    ? tagChips
+                    : tagChips.filter((tag, index) => index < TAG_LIMIT || filters.tags.includes(tag.id))
+                  ).map((tag) => {
+                    const active = filters.tags.includes(tag.id);
+                    const style = tag.color
+                      ? { borderColor: tag.color, color: active ? 'var(--text)' : tag.color, background: active ? `${tag.color}2e` : undefined }
+                      : undefined;
+                    return (
+                      <button
+                        type="button"
+                        key={tag.id}
+                        className={`chip tag-filter-chip ${active ? 'active' : ''}`}
+                        style={style}
+                        onClick={() => toggleTag(tag.id)}
+                        aria-pressed={active}
+                        title={tag.color ? undefined : tag.name}
+                      >
+                        <span className="tag-dot" style={tag.color ? { background: tag.color } : undefined} aria-hidden="true" />
+                        {tag.name}<span className="chip-count">{tag.count}</span>
+                      </button>
+                    );
+                  })}
+                  {tagChips.length > TAG_LIMIT && (
+                    <button
+                      type="button"
+                      className="chip tag-filter-chip tag-toggle-chip"
+                      onClick={() => setShowAllTags((value) => !value)}
+                      aria-expanded={showAllTags}
+                    >
+                      {showAllTags ? <ChevronUp size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
+                      {showAllTags ? t(lang, 'catalog.collapse') : t(lang, 'catalog.tags.showAll', { count: tagChips.length })}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
 
           <div className="filter-summary">
             <span className="filter-count" role="status" aria-live="polite">{t(lang, 'catalog.showing', { shown: filtered.length, total: items.length })}</span>
