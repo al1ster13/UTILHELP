@@ -121,10 +121,17 @@ html[data-backdrop='mica-alt'] .app-shell {
   background: var(--bg-translucent);
   backdrop-filter: blur(12px) saturate(110%);
 }
-/* Стекло (Glass): системный Acrylic уже размывает фон — поверх оставляем лёгкий CSS blur без двойной нагрузки. */
+/* Стекло (Glass): системный Acrylic (SWCA) уже размывает и тонирует фон под окном.
+   Держим вуаль лёгкой, чтобы было видно настоящую прозрачность, а не почти сплошную заливку. */
 html[data-backdrop='glass'] .app-shell {
-  background: color-mix(in srgb, var(--bg) 62%, transparent);
-  backdrop-filter: blur(10px) saturate(125%);
+  background: color-mix(in srgb, var(--bg) 34%, transparent);
+  backdrop-filter: blur(8px) saturate(140%);
+}
+html[data-backdrop='glass'] .titlebar {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.04), transparent);
+}
+html[data-backdrop='glass'] .sidebar {
+  background: color-mix(in srgb, var(--bg) 22%, transparent);
 }
 .titlebar {
   height: var(--titlebar-h);

@@ -30,3 +30,4 @@ open = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 tauri-winrt-notification = "0.8"
+windows-sys.workspace = true

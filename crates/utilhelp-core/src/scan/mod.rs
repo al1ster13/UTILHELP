@@ -11,7 +11,7 @@ use crate::paths::AppPaths;
 use crate::util::{atomic_write, now_iso};
 use regex::Regex;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Полный скан: реестр + железо + сопоставление с каталогом.
 pub fn scan_system(catalog: &Catalog) -> ScanReport {
@@ -35,40 +35,56 @@ pub fn match_catalog(
     catalog: &Catalog,
     installed_programs: &[InstalledProgram],
     installed_drivers: &[InstalledDriver],
-    hardware: &crate::model::HardwareInfo,
+    _hardware: &crate::model::HardwareInfo,
 ) -> (HashMap<String, InstalledMatch>, HashMap<String, InstalledMatch>) {
-    let mut program_matches = HashMap::new();
-    let mut driver_matches = HashMap::new();
+    // Кандидаты-драйверы: записи классов + системные компоненты + программы (для Java/.NET/VC++ и т.п.).
+    match_catalog_with_components(
+        catalog,
+        &program_candidates_from_programs(installed_programs),
+        &driver_candidates_from_drivers(installed_drivers),
+        &system_components(),
+    )
+}
 
-    // Кандидаты-программы: имя, версия, папка.
-    let program_candidates: Vec<Candidate> = installed_programs
+fn program_candidates_from_programs(programs: &[InstalledProgram]) -> Vec<Candidate> {
+    programs
         .iter()
         .map(|p| Candidate {
             name: p.name.clone(),
             version: p.version.clone(),
             location: p.install_location.clone(),
         })
-        .collect();
+        .collect()
+}
 
-    // Кандидаты-драйверы: записи классов + системные компоненты + программы (для Java/.NET/VC++ и т.п.).
-    let mut driver_candidates: Vec<Candidate> = installed_drivers
+fn driver_candidates_from_drivers(drivers: &[InstalledDriver]) -> Vec<Candidate> {
+    drivers
         .iter()
         .map(|d| Candidate { name: d.name.clone(), version: d.version.clone(), location: None })
-        .collect();
-    driver_candidates.extend(program_candidates.iter().cloned());
-    driver_candidates.extend(system_components(hardware));
+        .collect()
+}
+
+fn match_catalog_with_components(
+    catalog: &Catalog,
+    program_candidates: &[Candidate],
+    driver_base_candidates: &[Candidate],
+    extra_components: &[Candidate],
+) -> (HashMap<String, InstalledMatch>, HashMap<String, InstalledMatch>) {
+    let mut program_matches = HashMap::new();
+    let mut driver_matches = HashMap::new();
+    let mut driver_candidates: Vec<Candidate> = driver_base_candidates.to_vec();
+    driver_candidates.extend_from_slice(program_candidates);
+    driver_candidates.extend_from_slice(extra_components);
 
     for item in &catalog.items {
         let compiled = compile_rules(&effective_match_rules(item));
-        let outcome = match item.kind {
-            ItemKind::Program => best_match(&compiled, &program_candidates),
-            ItemKind::Driver => best_match(&compiled, &driver_candidates),
-        };
         match item.kind {
             ItemKind::Program => {
+                let outcome = best_match(&compiled, program_candidates);
                 program_matches.insert(item.id.clone(), outcome);
             }
             ItemKind::Driver => {
+                let outcome = best_match(&compiled, &driver_candidates);
                 driver_matches.insert(item.id.clone(), outcome);
             }
         }
@@ -110,6 +126,18 @@ fn effective_match_rules(item: &crate::model::CatalogItem) -> crate::model::Matc
             "vcredist-2012-x86" => return vc(r"^Microsoft Visual C\+\+ 2012.*Redistributable.*\(x86\)"),
             "vcredist-2013-x64" => return vc(r"^Microsoft Visual C\+\+ 2013.*Redistributable.*\(x64\)"),
             "vcredist-2013-x86" => return vc(r"^Microsoft Visual C\+\+ 2013.*Redistributable.*\(x86\)"),
+            // Канонические правила системных компонентов: не зависят от устаревших правил
+            // в удалённом каталоге и не используют exe-fallback (dotnet.exe в Package Cache
+            // или vulkan-1.dll в сторонней папке давали ложные/неопределённые совпадения).
+            "directx" => return vc(r"(?i)^DirectX Runtime$|^Microsoft DirectX Runtime"),
+            "dotnet-runtime-6" => return vc(r"(?i)^Microsoft (?:\.NET Desktop Runtime|Windows Desktop Runtime)\s*(?:-\s*)?6\."),
+            "dotnet-8" => return vc(r"(?i)^Microsoft (?:\.NET Desktop Runtime|Windows Desktop Runtime)\s*(?:-\s*)?8\."),
+            "dotnet-9" => return vc(r"(?i)^Microsoft (?:\.NET Desktop Runtime|Windows Desktop Runtime)\s*(?:-\s*)?9\."),
+            "dotnet-10" => return vc(r"(?i)^Microsoft (?:\.NET Desktop Runtime|Windows Desktop Runtime)\s*(?:-\s*)?10\."),
+            "dotnet-framework" => return vc(r"(?i)^Microsoft \.NET Framework|^Microsoft\.NET Framework"),
+            "vulkan-runtime" => return vc(r"(?i)^Vulkan Runtime$|^Vulkan Loader"),
+            "webview2" => return vc(r"(?i)^Microsoft Edge WebView2 Runtime$|Среда выполнения Microsoft Edge WebView2 Runtime"),
+            "nvidia-physx" => return vc(r"(?i)^NVIDIA PhysX|PhysX.*\d+\.\d+"),
             _ => {}
         }
     }
@@ -190,25 +218,150 @@ fn best_match(rules: &CompiledRules, candidates: &[Candidate]) -> InstalledMatch
     InstalledMatch::default()
 }
 
-/// Системные компоненты, которые не являются отдельными программами в Uninstall.
-fn system_components(_hardware: &crate::model::HardwareInfo) -> Vec<Candidate> {
+/// Системные компоненты, которые не находятся через обычный фильтр Uninstall:
+/// либо их нет в реестре программ (DirectX), либо записи скрыты флагом SystemComponent=1,
+/// либо название локализовано под язык Windows (WebView2, PhysX).
+fn system_components() -> Vec<Candidate> {
     let mut out = Vec::new();
-    // DirectX Runtime: d3d11.dll + dxgi.dll присутствуют в современной Windows.
-    let system32 = std::env::var("SystemRoot")
-        .map(|root| Path::new(&root).join("System32"))
-        .unwrap_or_else(|_| Path::new("C:\\Windows\\System32").to_path_buf());
+    let windows_dir = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("C:\\Windows"));
+    let system32 = windows_dir.join("System32");
+
+    // 1. DirectX Runtime: d3d11.dll + dxgi.dll входят в Windows 10/11 (DirectX 12).
     if system32.join("d3d11.dll").is_file() && system32.join("dxgi.dll").is_file() {
         let version = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
             .open_subkey("SOFTWARE\\Microsoft\\DirectX")
             .ok()
             .and_then(|k| k.get_value::<String, _>("Version").ok())
-            .map(|v| {
-                if v.starts_with("4.") { "12".to_string() } else { v }
-            })
+            .map(|v| if v.starts_with("4.") { "12".to_string() } else { v })
             .or_else(|| Some("12".to_string()));
         out.push(Candidate { name: "DirectX Runtime".to_string(), version, location: None });
     }
+
+    // 2. .NET Desktop Runtime: точные версии в реестре установщика dotnet и папках sharedfx
+    // (записи Uninstall `Microsoft Windows Desktop Runtime - X.Y.Z (x64)` имеют SystemComponent=1).
+    let mut dotnet_seen = std::collections::HashSet::new();
+    for subkey in [
+        r"SOFTWARE\dotnet\Setup\InstalledVersions\x64\sharedfx\Microsoft.WindowsDesktop.App",
+        r"SOFTWARE\WOW6432Node\dotnet\Setup\InstalledVersions\x64\sharedfx\Microsoft.WindowsDesktop.App",
+        r"SOFTWARE\WOW6432Node\dotnet\Setup\InstalledVersions\x86\sharedfx\Microsoft.WindowsDesktop.App",
+    ] {
+        if let Ok(key) = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE).open_subkey(subkey) {
+            for name in key.enum_values().flatten().map(|(n, _)| n) {
+                push_dotnet_version(&name, &mut dotnet_seen, &mut out);
+            }
+        }
+    }
+    for base in [PathBuf::from(r"C:\Program Files\dotnet"), PathBuf::from(r"C:\Program Files (x86)\dotnet")] {
+        let shared = base.join("shared").join("Microsoft.WindowsDesktop.App");
+        if let Ok(entries) = std::fs::read_dir(shared) {
+            for dir_name in entries.flatten().map(|e| e.file_name().to_string_lossy().to_string()) {
+                push_dotnet_version(&dir_name, &mut dotnet_seen, &mut out);
+            }
+        }
+    }
+
+    // 3. .NET Framework 4.x (встроен в Windows, запись Uninstall тоже скрыта SystemComponent=1).
+    if let Ok(key) = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
+        .open_subkey(r"SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full")
+        && key.get_value::<u32, _>("Install").unwrap_or(1) != 0
+    {
+        if let Ok(version) = key.get_value::<String, _>("Version") {
+            let version = version.trim().to_string();
+            if !version.is_empty() {
+                out.push(Candidate {
+                    name: format!("Microsoft .NET Framework {version}"),
+                    version: Some(version),
+                    location: None,
+                });
+            }
+        }
+    }
+
+    // 4. Vulkan Runtime: системный загрузчик vulkan-1.dll + его реальная файловая версия.
+    // Не ищем по vulkan-1.dll в папках программ (иначе ловим Arduino IDE и игры).
+    for loader in [system32.join("vulkan-1.dll"), windows_dir.join("SysWOW64").join("vulkan-1.dll")] {
+        if loader.is_file() {
+            let version = file_version_string(&loader);
+            out.push(Candidate { name: "Vulkan Runtime".to_string(), version, location: None });
+            break;
+        }
+    }
+
+    // 5. WebView2 Runtime: стабильный ключ EdgeUpdate + версия папки Application.
+    const WV2_CLIENT: &str = r"{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+    for subkey in [
+        format!(r"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{WV2_CLIENT}"),
+        format!(r"SOFTWARE\Microsoft\EdgeUpdate\Clients\{WV2_CLIENT}"),
+    ] {
+        if let Ok(key) = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE).open_subkey(&subkey)
+            && let Ok(pv) = key.get_value::<String, _>("pv")
+        {
+            let pv = pv.trim().to_string();
+            if !pv.is_empty() && pv != "0.0.0.0" {
+                out.push(Candidate {
+                    name: "Microsoft Edge WebView2 Runtime".to_string(),
+                    version: Some(pv),
+                    location: None,
+                });
+                break;
+            }
+        }
+    }
+
     out
+}
+
+fn push_dotnet_version(
+    raw: &str,
+    seen: &mut std::collections::HashSet<String>,
+    out: &mut Vec<Candidate>,
+) {
+    let v = raw.trim();
+    let is_version = v.split('.').next().is_some_and(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()))
+        && v.contains('.');
+    if !is_version || !seen.insert(v.to_ascii_lowercase()) {
+        return;
+    }
+    out.push(Candidate {
+        name: format!("Microsoft Windows Desktop Runtime - {v}"),
+        version: Some(v.to_string()),
+        location: None,
+    });
+}
+
+/// Читает числовую версию файла (`VS_FIXEDFILEINFO`) без вызова внешних процессов.
+fn file_version_string(path: &Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO,
+    };
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    unsafe {
+        let mut handle = 0u32;
+        let size = GetFileVersionInfoSizeW(wide.as_ptr(), &mut handle);
+        if size == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; size as usize];
+        if GetFileVersionInfoW(wide.as_ptr(), 0, size, buf.as_mut_ptr() as *mut _) == 0 {
+            return None;
+        }
+        let mut ptr: *mut core::ffi::c_void = std::ptr::null_mut();
+        let mut len = 0u32;
+        let root = [b'\\' as u16, 0u16];
+        if VerQueryValueW(buf.as_ptr() as *const _, root.as_ptr(), &mut ptr, &mut len) == 0 || ptr.is_null() {
+            return None;
+        }
+        let info = &*(ptr as *const VS_FIXEDFILEINFO);
+        if info.dwSignature != 0xFEEF04BD {
+            return None;
+        }
+        let ms = info.dwProductVersionMS;
+        let ls = info.dwProductVersionLS;
+        Some(format!("{}.{}.{}.{}", ms >> 16, ms & 0xFFFF, ls >> 16, ls & 0xFFFF))
+    }
 }
 
 /// Сохранить отчёт скана (атомарно).
@@ -295,6 +448,61 @@ mod tests {
         assert_eq!(matches["nvidia-app"].version.as_deref(), Some("32.0.15.6094"));
         assert!(!matches["amd-adrenalin"].installed);
         assert!(!matches["amd-ryzen-master"].installed);
+    }
+
+    #[test]
+    fn matches_localized_and_hidden_runtime_components() {
+        let catalog = Catalog::from_json_str(crate::catalog::BUILTIN_CATALOG).unwrap();
+        let installed = vec![
+            // Реальная запись Uninstall для новых .NET Desktop Runtime (HKLM32, SystemComponent=0).
+            program("Microsoft Windows Desktop Runtime - 8.0.34 (x64)", Some("8.0.34.36622"), None),
+            program("Microsoft Windows Desktop Runtime 10.0.16 (x64)", Some("10.0.16.50000"), None),
+            // Русская локаль Windows для PhysX и WebView2.
+            program("NVIDIA Системное программное обеспечение PhysX 9.26.0703", Some("9.26.0703"), None),
+            program("Среда выполнения Microsoft Edge WebView2 Runtime", Some("159.0.4402.78"), None),
+            // Arduino IDE содержит vulkan-1.dll внутри своей папки — НЕ должен считаться Vulkan Runtime.
+            program("Arduino IDE 2.3.10", Some("2.3.10"), Some("C:\\nonexistent-arduino")),
+        ];
+        let extra = vec![
+            Candidate { name: "DirectX Runtime".into(), version: Some("12".into()), location: None },
+            Candidate { name: "Vulkan Runtime".into(), version: Some("1.4.341.0".into()), location: None },
+            Candidate { name: "Microsoft .NET Framework 4.8.10008".into(), version: Some("4.8.10008".into()), location: None },
+            Candidate { name: "Microsoft Windows Desktop Runtime - 9.0.23".into(), version: Some("9.0.23".into()), location: None },
+        ];
+        let programs: Vec<Candidate> = installed
+            .iter()
+            .map(|p| Candidate { name: p.name.clone(), version: p.version.clone(), location: p.install_location.clone() })
+            .collect();
+        let (_, matches) = match_catalog_with_components(&catalog, &programs, &[], &extra);
+
+        assert!(matches["dotnet-8"].installed, "Desktop Runtime 8 не найден");
+        assert!(matches["dotnet-10"].installed, "Desktop Runtime 10 не найден");
+        assert!(matches["dotnet-9"].installed, "Desktop Runtime 9 из sharedfx не найден");
+        assert!(!matches["dotnet-runtime-6"].installed, "Runtime 6 не должен совпадать с 8/9/10");
+        assert!(matches["dotnet-framework"].installed);
+        assert!(matches["nvidia-physx"].installed, "русский PhysX не найден");
+        assert_eq!(matches["nvidia-physx"].version.as_deref(), Some("9.26.0703"));
+        assert!(matches["webview2"].installed, "WebView2 не найден");
+        assert_eq!(matches["webview2"].version.as_deref(), Some("159.0.4402.78"));
+        assert!(matches["directx"].installed, "DirectX не найден");
+        assert_eq!(matches["vulkan-runtime"].version.as_deref(), Some("1.4.341.0"));
+        assert!(matches["vulkan-runtime"].version.as_deref() != Some("2.3.10"), "Vulkan Runtime не должен совпадать с Arduino IDE");
+    }
+
+    #[test]
+    fn runtime_rules_disable_exe_fallback_from_package_cache() {
+        let catalog = Catalog::from_json_str(crate::catalog::BUILTIN_CATALOG).unwrap();
+        let tmp = std::env::temp_dir().join(format!("uh-cache-test-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("dotnet.exe"), b"x").unwrap();
+        let rules = compile_rules(&effective_match_rules(catalog.items.iter().find(|i| i.id == "dotnet-8").unwrap()));
+        let candidates = vec![Candidate {
+            name: "Microsoft .NET SDK 11.0.100 (x64)".into(),
+            version: Some("11.0.100".into()),
+            location: Some(tmp.to_string_lossy().to_string()),
+        }];
+        assert!(!best_match(&rules, &candidates).installed, "наличие dotnet.exe в Package Cache SDK не означает наличие .NET 8 Runtime");
+        let _ = std::fs::remove_dir_all(tmp);
     }
 
     #[test]

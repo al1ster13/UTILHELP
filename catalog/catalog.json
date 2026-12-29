@@ -2581,11 +2581,10 @@
       "kind": "driver",
       "license": "Proprietary",
       "match": {
-        "exe": [
-          "dxsetup.exe"
-        ],
+        "exe": [],
         "names": [
-          "^Microsoft DirectX.*"
+          "^DirectX Runtime$",
+          "^Microsoft DirectX Runtime"
         ]
       },
       "name": {
@@ -2737,11 +2736,9 @@
       "kind": "driver",
       "license": "MIT",
       "match": {
-        "exe": [
-          "dotnet.exe"
-        ],
+        "exe": [],
         "names": [
-          "^Microsoft \\.NET Desktop Runtime 8.*"
+          "^Microsoft (?:\\.NET Desktop Runtime|Windows Desktop Runtime)\\s*(?:-\\s*)?8\\."
         ]
       },
       "name": {
@@ -2790,11 +2787,9 @@
       "kind": "driver",
       "license": "MIT",
       "match": {
-        "exe": [
-          "dotnet.exe"
-        ],
+        "exe": [],
         "names": [
-          "^Microsoft \\.NET Desktop Runtime 9.*"
+          "^Microsoft (?:\\.NET Desktop Runtime|Windows Desktop Runtime)\\s*(?:-\\s*)?9\\."
         ]
       },
       "name": {
@@ -2843,11 +2838,9 @@
       "kind": "driver",
       "license": "MIT",
       "match": {
-        "exe": [
-          "dotnet.exe"
-        ],
+        "exe": [],
         "names": [
-          "^Microsoft \\.NET Desktop Runtime 10.*"
+          "^Microsoft (?:\\.NET Desktop Runtime|Windows Desktop Runtime)\\s*(?:-\\s*)?10\\."
         ]
       },
       "name": {
@@ -2896,11 +2889,10 @@
       "kind": "driver",
       "license": "Proprietary",
       "match": {
-        "exe": [
-          "PhysX_SystemSoftware.exe"
-        ],
+        "exe": [],
         "names": [
-          "^NVIDIA PhysX System Software.*"
+          "^NVIDIA PhysX",
+          "PhysX.*\\d+\\.\\d+"
         ]
       },
       "name": {
@@ -7879,11 +7871,9 @@
       "license": "Proprietary",
       "icon": "brand:dotnet",
       "match": {
+        "exe": [],
         "names": [
-          "^Microsoft \\.NET Desktop Runtime 6.*"
-        ],
-        "exe": [
-          "dotnet.exe"
+          "^Microsoft (?:\\.NET Desktop Runtime|Windows Desktop Runtime)\\s*(?:-\\s*)?6\\."
         ]
       },
       "sources": [
@@ -8094,12 +8084,10 @@
       "license": "Apache-2.0",
       "icon": "brand:vulkan",
       "match": {
+        "exe": [],
         "names": [
-          "^Vulkan Runtime.*",
-          "^Vulkan Loader.*"
-        ],
-        "exe": [
-          "vulkan-1.dll"
+          "^Vulkan Runtime$",
+          "^Vulkan Loader"
         ]
       },
       "sources": [
@@ -8148,11 +8136,10 @@
       "license": "Proprietary",
       "icon": "brand:microsoftedge",
       "match": {
+        "exe": [],
         "names": [
-          "^Microsoft Edge WebView2 Runtime.*"
-        ],
-        "exe": [
-          "msedgewebview2.exe"
+          "^Microsoft Edge WebView2 Runtime$",
+          "Среда выполнения Microsoft Edge WebView2 Runtime"
         ]
       },
       "sources": [

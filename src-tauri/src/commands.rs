@@ -57,7 +57,13 @@ pub(crate) fn apply_backdrop(window: &WebviewWindow, theme: &str, backdrop: &str
             "dark" => Some(true),
             _ => None,
         };
+        // Полный сброс прошлого материала: window-vibrancy хранит Mica и Acrylic в одном
+        // атрибуте DWMWA_SYSTEMBACKDROP_TYPE, а apply_acrylic 0.8 ставит DWMSBT_TRANSIENTWINDOW
+        // (фон всплывающих меню, почти без прозрачности на главном окне). Поэтому сбрасываем
+        // и SWCA-blur, и SYSTEMBACKDROP_TYPE, а Стекло ставим через настоящий Acrylic (SWCA).
         let _ = window_vibrancy::clear_blur(window);
+        let _ = window_vibrancy::clear_mica(window);
+        let _ = window_vibrancy::clear_acrylic(window);
         match mode {
             "mica" => {
                 let _ = window_vibrancy::apply_mica(window, dark);
@@ -67,20 +73,102 @@ pub(crate) fn apply_backdrop(window: &WebviewWindow, theme: &str, backdrop: &str
                     let _ = window_vibrancy::apply_mica(window, dark);
                 }
             }
+            "glass" if apply_true_acrylic(window, dark.unwrap_or(true)).is_ok() => {}
             "glass" => {
-                if window_vibrancy::apply_acrylic(window, None).is_err() {
-                    let _ = window_vibrancy::apply_blur(window, None);
-                }
+                let _ = window_vibrancy::apply_blur(window, None);
             }
-            _ => {
-                let _ = window_vibrancy::clear_mica(window);
-                let _ = window_vibrancy::clear_acrylic(window);
-            }
+            _ => {}
         }
     }
     #[cfg(not(target_os = "windows"))]
     {
         let _ = (window, theme, backdrop, mica);
+    }
+}
+
+/// Настоящий Acrylic (ACCENT_ENABLE_ACRYLICBLURBEHIND) через SetWindowCompositionAttribute.
+/// Перед включением выставляет DWMSBT_NONE и расширяет стекло DWM на всё клиентское окно.
+#[cfg(target_os = "windows")]
+fn apply_true_acrylic(window: &WebviewWindow, dark: bool) -> Result<(), ()> {
+    use windows_sys::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DWMWA_USE_IMMERSIVE_DARK_MODE};
+    use windows_sys::Win32::UI::Controls::MARGINS;
+
+    let raw = window.hwnd().map_err(|_| ())?;
+    let hwnd = raw.0 as windows_sys::Win32::Foundation::HWND;
+
+    unsafe {
+        let dark_mode: i32 = i32::from(dark);
+        let _ = windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+            (&dark_mode as *const i32).cast(),
+            4,
+        );
+        let margins = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+    }
+
+    // GradientColor в SWCA имеет порядок ABGR. Умеренный тон фона, чтобы видеть и размытие, и оттенок темы.
+    let gradient_color: u32 = if dark {
+        (0x7Au32 << 24) | (0x16u32 << 16) | (0x12u32 << 8) | 0x12
+    } else {
+        (0x9Eu32 << 24) | (0xF8u32 << 16) | (0xF4u32 << 8) | 0xF2
+    };
+    set_accent_policy(hwnd, ACCENT_ENABLE_ACRYLICBLURBEHIND, gradient_color)
+}
+
+#[cfg(target_os = "windows")]
+const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
+
+#[cfg(target_os = "windows")]
+#[repr(C)]
+struct AccentPolicy {
+    accent_state: u32,
+    accent_flags: u32,
+    gradient_color: u32,
+    animation_id: u32,
+}
+
+#[cfg(target_os = "windows")]
+#[repr(C)]
+struct WindowCompositionAttribData {
+    attrib: u32,
+    pv_data: *mut core::ffi::c_void,
+    cb_data: usize,
+}
+
+#[cfg(target_os = "windows")]
+fn set_accent_policy(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    state: u32,
+    gradient_color: u32,
+) -> Result<(), ()> {
+    type SetWindowCompositionAttributeFn =
+        unsafe extern "system" fn(windows_sys::Win32::Foundation::HWND, *mut WindowCompositionAttribData) -> i32;
+
+    unsafe {
+        let module = windows_sys::Win32::System::LibraryLoader::LoadLibraryA(c"user32.dll".as_ptr() as *const u8);
+        if module.is_null() {
+            return Err(());
+        }
+        let proc = windows_sys::Win32::System::LibraryLoader::GetProcAddress(
+            module,
+            c"SetWindowCompositionAttribute".as_ptr() as *const u8,
+        );
+        let Some(proc) = proc else { return Err(()) };
+        let func: SetWindowCompositionAttributeFn = std::mem::transmute(proc);
+        let mut policy = AccentPolicy {
+            accent_state: state,
+            accent_flags: 0,
+            gradient_color,
+            animation_id: 0,
+        };
+        let mut data = WindowCompositionAttribData {
+            attrib: 0x13, // WCA_ACCENT_POLICY
+            pv_data: (&mut policy as *mut AccentPolicy).cast(),
+            cb_data: std::mem::size_of::<AccentPolicy>(),
+        };
+        if func(hwnd, &mut data) != 0 { Ok(()) } else { Err(()) }
     }
 }
 
